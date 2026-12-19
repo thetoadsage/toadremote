@@ -1,0 +1,508 @@
+import http from "node:http";
+import fs from "node:fs";
+import udp from "node:dgram";
+import { WebSocket as WS, WebSocketServer } from "ws";
+import { lookup } from "node:dns/promises";
+const env = process.env,
+  mock = env.MOCK === "1",
+  port = Number(env.PORT || 8080);
+const host = mock ? "127.0.0.1" : env.TV_IP!,
+  origin = mock ? "http://127.0.0.1:" + port : env.ORIGIN!;
+const dir = mock ? ".data" : "/data",
+  file = dir + "/key";
+fs.mkdirSync(dir, { recursive: true });
+let key = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
+if (
+  !mock &&
+  (!/^https:\/\/[\w.-]+$/.test(origin) ||
+    !host ||
+    !/^([\da-f]{2}:){5}[\da-f]{2}$/i.test(env.TV_MAC || ""))
+)
+  throw Error("Check configuration");
+const clients = new WebSocketServer({ noServer: true, maxPayload: 8192 });
+const icons = new Map<string, string>();
+const server = http.createServer(async (req, res) => {
+  const path = req.url === "/" ? "/index.html" : req.url || "";
+  res.setHeader(
+    "Content-Security-Policy",
+    "default-src 'self'; connect-src 'self' " +
+      origin.replace(/^http/, "ws") +
+      "; frame-ancestors 'none'; base-uri 'none'; style-src 'self' 'unsafe-inline'",
+  );
+  res.setHeader("Cache-Control", "no-store");
+  res.setHeader("Permissions-Policy", "accelerometer=(self), gyroscope=(self)");
+  if (path === "/healthz") return res.end("ok");
+  if (path.startsWith("/icons/")) {
+    const source = icons.get(path);
+    if (source)
+      try {
+        const result = await fetch(source, {
+          redirect: "error",
+          signal: AbortSignal.timeout(2500),
+        });
+
+        if (result.ok && result.body) {
+          const chunks = [];
+          let size = 0;
+          for await (const part of result.body) {
+            size += part.length;
+            if (size > 512000) throw Error();
+            chunks.push(part);
+          }
+          const image = Buffer.concat(chunks);
+          const header = image.subarray(0, 12).toString("hex");
+          const type = header.startsWith("89504e470d0a1a0a")
+            ? "image/png"
+            : header.startsWith("ffd8ff")
+              ? "image/jpeg"
+              : header.startsWith("52494646") && header.endsWith("57454250")
+                ? "image/webp"
+                : null;
+          if (!type) throw Error();
+
+          res
+            .writeHead(200, {
+              "Content-Type": type,
+              "X-Content-Type-Options": "nosniff",
+            })
+            .end(image);
+          return;
+        }
+      } catch {}
+    res.writeHead(404).end();
+    return;
+  }
+  const mime: Record<string, string> = {
+    html: "text/html",
+    js: "text/javascript",
+    css: "text/css",
+    png: "image/png",
+    webmanifest: "application/manifest+json",
+    svg: "image/svg+xml",
+  };
+  const type = mime[path.split(".").pop()!];
+  if (!type || !/^\/(assets\/)?[\w-]+\.[a-z]+$/.test(path)) {
+    res.writeHead(404).end();
+    return;
+  }
+  fs.readFile("dist" + path, (err, data) =>
+    err
+      ? res.writeHead(404).end()
+      : res.writeHead(200, { "Content-Type": type }).end(data),
+  );
+});
+server.on("upgrade", async (req, socket, head) => {
+  if (
+    req.url != "/ws" ||
+    req.headers.origin !== origin ||
+    req.headers.host !== new URL(origin).host
+  )
+    return socket.destroy();
+  if (
+    !mock &&
+    (!req.headers["remote-user"] ||
+      req.socket.remoteAddress !==
+        (await lookup("traefik", { family: 4 })
+          .then((x) => x.address)
+          .catch(() => "")))
+  )
+    return socket.destroy();
+  clients.handleUpgrade(req, socket, head, (s) =>
+    clients.emit("connection", s),
+  );
+});
+let tv: WS | undefined,
+  pointer: WS | undefined,
+  seq = 0,
+  retry = 1000,
+  offUntil = 0;
+type Item = { id: string; title: string; icon?: string };
+const state = {
+  status: key ? "Connecting" : "Pair TV",
+  volume: null as number | null,
+  mute: false,
+  app: "",
+  apps: [] as Item[],
+  inputs: [] as Item[],
+  pointer: false,
+  focus: false,
+  power: "",
+  close: true,
+  ime: true,
+};
+function publish() {
+  const msg = JSON.stringify(state);
+  for (const c of clients.clients) if (c.readyState === 1) c.send(msg);
+}
+const pending = new Map<
+  string,
+  { fn: (p: any) => void; sub: boolean; fail: () => void }
+>();
+function request(
+  uri: string,
+  payload = {},
+  fn = (p: any) => {},
+  sub = false,
+  fail = () => {},
+) {
+  if (tv?.readyState !== 1) return;
+  const id = String(++seq);
+  pending.set(id, { fn, sub, fail });
+  tv.send(
+    JSON.stringify({
+      id,
+      type: sub ? "subscribe" : "request",
+      uri: "ssap://" + uri,
+      payload,
+    }),
+  );
+  setTimeout(() => {
+    if (pending.get(id)?.sub === false) {
+      pending.delete(id);
+      fail();
+    }
+  }, 8000).unref();
+}
+const ime = "com.webos.service.ime/";
+function iconPath(icon: unknown) {
+  if (typeof icon !== "string" || !URL.canParse(icon)) return;
+  const url = new URL(icon);
+  if (
+    url.origin !== "http://" + host + ":3000" ||
+    url.username ||
+    url.password ||
+    !url.pathname.startsWith("/resources/")
+  )
+    return;
+  const path = "/icons/" + icons.size;
+  icons.set(path, url.href);
+  return "." + path;
+}
+function setup() {
+  icons.clear();
+  state.status = "Connected";
+  console.info("SSAP registered");
+  retry = 1000;
+  offUntil = 0;
+  state.close = state.ime = true;
+  request(
+    "audio/getVolume",
+    {},
+    (p) => {
+      const v = p.volumeStatus || p;
+      state.volume = v.volume;
+      state.mute = !!(v.muteStatus ?? v.muted ?? v.mute ?? state.mute);
+    },
+    true,
+  );
+  request(
+    "audio/getStatus",
+    {},
+    (p) => {
+      if (typeof p.mute === "boolean") state.mute = p.mute;
+    },
+    true,
+  );
+  request(
+    "com.webos.applicationManager/getForegroundAppInfo",
+    {},
+    (p) => (state.app = p.appId),
+    true,
+  );
+  request(
+    "com.webos.applicationManager/listLaunchPoints",
+    {},
+    (p) => {
+      if (p.launchPoints) icons.clear();
+      if (p.launchPoints)
+        state.apps = p.launchPoints
+          .filter((a: any) => a.id && a.title && a.visible !== false)
+          .map((a: any) => ({
+            id: a.id,
+            title: a.title,
+            icon: iconPath(a.icon),
+          }));
+    },
+    true,
+  );
+  request(
+    "tv/getExternalInputList",
+    {},
+    (p) =>
+      (state.inputs = (p.devices || []).map((a: any) => ({
+        id: a.id,
+        title: a.label || a.id,
+        app: a.appId,
+      }))),
+    true,
+  );
+  request(
+    ime + "registerRemoteKeyboard",
+    {},
+    (p) => (state.focus = !!p.currentWidget?.focus),
+    true,
+  );
+  request(
+    "com.webos.service.tvpower/power/getPowerState",
+    {},
+    (p) => (state.power = p.state),
+    true,
+  );
+  request("com.webos.service.networkinput/getPointerInputSocket", {}, (p) => {
+    if (!URL.canParse(p.socketPath)) return;
+    const u = new URL(p.socketPath);
+    if (u.hostname !== host || !["ws:", "wss:"].includes(u.protocol)) return;
+    const s = (pointer = new WS(u, {
+      rejectUnauthorized: false,
+      handshakeTimeout: 5000,
+    }));
+    s.on("error", () => s.terminate())
+      .on("open", () => {
+        state.pointer = true;
+        console.info("Pointer connected");
+        publish();
+      })
+      .on("close", () => {
+        if (pointer === s) {
+          state.pointer = false;
+          publish();
+          tv?.terminate();
+        }
+      });
+  });
+}
+let reconnectTimer: NodeJS.Timeout | undefined;
+let wakeUntil = 0;
+const waking = () => Date.now() < wakeUntil;
+
+function connect() {
+  clearTimeout(reconnectTimer);
+  if (tv) return;
+  if (waking()) state.status = "Waking…";
+  else if (!key) state.status = "Pairing";
+  else if (!["Unavailable", "Standby likely"].includes(state.status))
+    state.status = "Connecting";
+  publish();
+  const s = (tv = new WS("ws://" + host + ":" + (mock ? 39001 : 3000), {
+    handshakeTimeout: waking() ? 1200 : 4500,
+  }));
+  let registered = false,
+    alive = true,
+    prompt = false;
+  const timer = setTimeout(() => s.terminate(), 45000);
+  const registrationDeadline = waking()
+    ? setTimeout(() => {
+        if (!registered && !prompt) s.terminate();
+      }, 6000)
+    : undefined;
+  const ping = setInterval(() => {
+    if (!alive) return s.terminate();
+    alive = false;
+    if (s.readyState === 1) s.ping();
+  }, 15000);
+  s.on("pong", () => (alive = true));
+  s.on("open", () =>
+    s.send(
+      JSON.stringify({
+        id: "register_0",
+        type: "register",
+        payload: {
+          pairingType: "PROMPT",
+          "client-key": key || undefined,
+          manifest: {
+            manifestVersion: 1,
+            appVersion: "1.0",
+            permissions:
+              "LAUNCH CLOSE CONTROL_AUDIO CONTROL_INPUT_MEDIA_PLAYBACK CONTROL_INPUT_TV CONTROL_POWER READ_APP_STATUS READ_INPUT_DEVICE_LIST READ_RUNNING_APPS READ_POWER_STATE CONTROL_INPUT_TEXT CONTROL_MOUSE_AND_KEYBOARD READ_INSTALLED_APPS READ_CURRENT_CHANNEL".split(
+                " ",
+              ),
+          },
+        },
+      }),
+    ),
+  );
+  s.on("error", () => s.terminate()).on("close", () => {
+    clearInterval(ping);
+    clearTimeout(registrationDeadline);
+    clearTimeout(timer);
+    tv = undefined;
+    pointer?.terminate();
+    pointer = undefined;
+    pending.clear();
+    Object.assign(state, {
+      volume: null,
+      pointer: false,
+      focus: false,
+      power: "",
+      app: "",
+      status:
+        !key || (prompt && !registered)
+          ? "Pair TV"
+          : waking()
+            ? "Waking…"
+            : Date.now() < offUntil
+              ? "Standby likely"
+              : "Unavailable",
+    });
+    publish();
+    if (state.status !== "Pair TV")
+      reconnectTimer = setTimeout(
+        connect,
+        waking() ? 400 : (retry = Math.min(retry * 2, 15000)),
+      );
+  });
+  s.on("message", (raw) => {
+    let m;
+    try {
+      m = JSON.parse(raw.toString());
+    } catch {
+      return;
+    }
+    const p = m.payload || {};
+    if (m.type === "registered") {
+      clearTimeout(timer);
+      registered = true;
+      wakeUntil = 0;
+      clearTimeout(registrationDeadline);
+      if (p["client-key"]) {
+        key = p["client-key"];
+        fs.writeFileSync(file + ".tmp", key, { mode: 0o600 });
+        fs.renameSync(file + ".tmp", file);
+      }
+      setup();
+    } else if (m.id === "register_0") {
+      if (m.type === "error") {
+        prompt = true;
+        s.close();
+      } else {
+        prompt = true;
+        state.status = "Accept on TV";
+      }
+    } else {
+      const job = pending.get(m.id);
+      if (!job) return;
+      if (m.type === "error" || p.returnValue === false) {
+        pending.delete(m.id);
+        job.fail();
+        console.warn("TV request rejected", m.error?.slice(0, 60));
+      } else {
+        if (!job.sub) pending.delete(m.id);
+        job.fn(p);
+      }
+    }
+    publish();
+  });
+}
+const buttons =
+  "UP DOWN LEFT RIGHT ENTER HOME BACK EXIT MENU QMENU RED GREEN YELLOW BLUE 0 1 2 3 4 5 6 7 8 9".split(
+    " ",
+  );
+const actions: Record<string, string> = {
+  up: "audio/volumeUp",
+  down: "audio/volumeDown",
+  channelUp: "tv/channelUp",
+  channelDown: "tv/channelDown",
+  off: "system/turnOff",
+  play: "media.controls/play",
+  pause: "media.controls/pause",
+  stop: "media.controls/stop",
+  rewind: "media.controls/rewind",
+  fastForward: "media.controls/fastForward",
+  enter: ime + "sendEnterKey",
+  delete: ime + "deleteCharacters",
+};
+function wake() {
+  if (waking()) return;
+  wakeUntil = Date.now() + 45000;
+  retry = 1000;
+  state.status = "Waking…";
+  publish();
+  // Replace any slow background attempt with the short wake timeout.
+  if (tv?.readyState === WS.CONNECTING) tv.terminate();
+  if (mock) return connect();
+  const mac = Buffer.from(env.TV_MAC!.replaceAll(":", ""), "hex"),
+    packet = Buffer.concat([Buffer.alloc(6, 255), ...Array(16).fill(mac)]);
+  const sock = udp.createSocket("udp4");
+  sock.on("error", () => sock.close());
+  sock.bind(() => {
+    sock.setBroadcast(true);
+    sock.send(packet, 9, host);
+    sock.send(packet, 9, env.BROADCAST || "255.255.255.255", () =>
+      sock.close(),
+    );
+  });
+  if (key) connect();
+}
+clients.on("connection", (c) => {
+  c.send(JSON.stringify(state));
+  let count = 0,
+    start = Date.now();
+  c.on("message", (raw) => {
+    if (Date.now() - start > 1000) {
+      count = 0;
+      start = Date.now();
+    }
+    if (++count > 150) return c.close(1008);
+    let a;
+    try {
+      a = JSON.parse(raw.toString());
+    } catch {
+      return;
+    }
+    if (!Array.isArray(a)) return;
+    const [cmd, x, y] = a;
+    if (typeof cmd !== "string") return;
+    if (cmd === "ping") return c.send("null");
+    if (cmd === "pair" && state.status === "Pair TV") return connect();
+    if (
+      cmd === "wake" &&
+      ["Standby likely", "Unavailable"].includes(state.status)
+    )
+      return wake();
+    if (state.status !== "Connected") return;
+    const fail = () => {
+      if (c.readyState === 1)
+        c.send(JSON.stringify({ error: "TV declined " + cmd }));
+      if (cmd === "close") state.close = false;
+      if (["text", "delete", "enter"].includes(cmd)) state.ime = false;
+      publish();
+    };
+    const run = (uri: string, data = {}) =>
+      request(uri, data, () => {}, false, fail);
+    if (Object.hasOwn(actions, cmd)) {
+      if (cmd === "off") offUntil = Date.now() + 120000;
+      return run(actions[cmd], cmd === "delete" ? { count: 1 } : {});
+    }
+    if (cmd === "settings")
+      return run("system.launcher/launch", { id: "com.palm.app.settings" });
+    if (cmd === "mute") return run("audio/setMute", { mute: !state.mute });
+    if (cmd === "text" && typeof x === "string" && x.length <= 2048)
+      return run(ime + "insertText", { text: x, replace: false });
+    if (cmd === "input" && state.inputs.some((i) => i.id === x))
+      return run("tv/switchInput", { inputId: x });
+    if (cmd === "launch" && state.apps.some((i) => i.id === x))
+      return run("system.launcher/launch", { id: x });
+    if (cmd === "close" && state.app && state.app === x && state.close)
+      return run("system.launcher/close", { id: x });
+    if (pointer?.readyState !== 1) return;
+    if (buttons.includes(cmd))
+      pointer.send("type:button\nname:" + cmd + "\n\n");
+    else if (cmd === "click") pointer.send("type:click\n\n");
+    else if (
+      ["move", "scroll"].includes(cmd) &&
+      [x, y].every((v) => Number.isInteger(v) && Math.abs(v) <= 500)
+    )
+      pointer.send(
+        "type:" +
+          cmd +
+          "\ndx:" +
+          x +
+          "\ndy:" +
+          y +
+          (cmd === "move" ? "\ndown:0" : "") +
+          "\n\n",
+      );
+  });
+});
+server.listen(port, mock ? "127.0.0.1" : "0.0.0.0");
+if (key || mock) connect();

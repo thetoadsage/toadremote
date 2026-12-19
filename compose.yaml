@@ -1,0 +1,36 @@
+services:
+  toadremote:
+    build: .
+    container_name: toadremote
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 192m
+    volumes: [pairing:/data]
+    networks: [aio]
+    environment:
+      TV_IP: ${TV_IP:?Set TV_IP in .env}
+      TV_MAC: "${TV_MAC:?Set TV_MAC in .env}"
+      BROADCAST: ${BROADCAST:?Set BROADCAST in .env}
+      ORIGIN: https://${TV_HOSTNAME:?Set TV_HOSTNAME in .env}
+    healthcheck:
+      test: ["CMD","wget","-qO-","http://127.0.0.1:8080/healthz"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+    labels:
+      traefik.enable: 'true'
+      traefik.docker.network: ${PROXY_NETWORK:?Set PROXY_NETWORK in .env}
+      traefik.http.routers.toadremote.rule: 'Host(`${TV_HOSTNAME:?Set TV_HOSTNAME in .env}`)'
+      traefik.http.routers.toadremote.entrypoints: websecure
+      traefik.http.routers.toadremote.tls.certresolver: letsencrypt
+      traefik.http.routers.toadremote.middlewares: authelia@docker
+      traefik.http.services.toadremote.loadbalancer.server.port: '8080'
+      com.centurylinklabs.watchtower.enable: 'false'
+networks:
+  aio:
+    external: true
+    name: ${PROXY_NETWORK:?Set PROXY_NETWORK in .env}
+volumes:
+  pairing:
