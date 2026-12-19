@@ -11,7 +11,7 @@ try {
   });
   const sent = [];
   page.on("websocket", (ws) =>
-    ws.on("framesent", ({ payload }) => sent.push(JSON.parse(payload))),
+    ws.on("framesent", ({ payload }) => sent.push(JSON.parse(payload)[2] ?? [])),
   );
   await page.addInitScript(() => {
     Object.defineProperty(screen, "orientation", {

@@ -1,3 +1,4 @@
+import { TVs } from "./TVs";
 import React, { useEffect, useState, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -34,7 +35,12 @@ import {
 import "./style.css";
 import { Motion, requestMotion } from "./Motion";
 let socket: WebSocket;
+let target = "";
 function send(...msg: unknown[]) {
+  if (msg[0] === "ping") manage("ping");
+  else if (target) manage("tv", target, msg);
+}
+function manage(...msg: unknown[]) {
   if (socket?.readyState === 1 && socket.bufferedAmount < 16384)
     socket.send(JSON.stringify(msg));
 }
@@ -155,6 +161,7 @@ function App() {
     [fav, star] = useState<string[]>(JSON.parse(localStorage.fav || "[]")),
     [error, warn] = useState(""),
     [value, edit] = useState("");
+  const [found, scan] = useState([]);
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     let last = 0;
@@ -163,15 +170,53 @@ function App() {
         location.href.split("#")[0].split("?")[0].replace("http", "ws") + "ws",
       ));
       last = Date.now();
+      let initial = true;
       ws.onmessage = (e) => {
         last = Date.now();
         const m = JSON.parse(e.data);
+        if (m?.found) {
+          scan(m.found);
+          return;
+        }
+        if (m?.selected) {
+          open("");
+          return;
+        }
+        if (m?.saved) {
+          open("");
+          return;
+        }
         if (m?.error) {
           warn(m.error);
           setTimeout(() => warn(""), 2600);
-        } else if (m) set(m);
+        } else if (m?.devices) {
+          if (initial) {
+            initial = false;
+            const wanted = localStorage.selectedTV;
+            if (
+              wanted &&
+              wanted !== m.id &&
+              m.devices.some((d: any) => d.id === wanted)
+            ) {
+              manage("select", wanted);
+              return;
+            }
+          }
+          if (target !== m.id) {
+            target = m.id;
+            localStorage.selectedTV = target;
+            edit("");
+            open(target ? "" : "Televisions");
+            const storage = target === "default" ? "fav" : "fav." + target;
+            star(JSON.parse(localStorage.getItem(storage) || "[]"));
+          }
+
+          set(m);
+        }
       };
       ws.onclose = () => {
+        open("");
+        target = "";
         set({ status: "Reconnecting" });
         window.setTimeout(connect, 1800);
       };
@@ -261,8 +306,15 @@ function App() {
     <main onContextMenu={(e) => e.preventDefault()}>
       <header>
         <img src="./192.png" width="42" />
-        <div>
-          <strong>LG OLED C1</strong>
+        <button
+          aria-label="Choose TV"
+          className="tvname"
+          onClick={() => open("Televisions")}
+        >
+          <strong>
+            {s.devices?.find((d: any) => d.id === s.id)?.name || "Choose TV"}{" "}
+            <ChevronDown size={16} />
+          </strong>
           <small className={live ? "on" : ""}>
             {live
               ? [
@@ -273,15 +325,19 @@ function App() {
                   .join(" · ")
               : s.status || "Connecting"}
           </small>
-        </div>
+        </button>
         {pair ? (
-          <Key cmd="pair">Pair TV</Key>
+          <Key cmd="pair" label="Pair TV">
+            Pair TV
+          </Key>
         ) : (
           <button
             aria-label="Power"
             className="power"
             disabled={
-              !live && !["Standby likely", "Unavailable"].includes(s.status)
+              !live &&
+              (!s.canWake ||
+                !["Standby likely", "Off or offline"].includes(s.status))
             }
             onClick={() => (live ? open("Power") : send("wake"))}
           >
@@ -326,11 +382,11 @@ function App() {
           </button>
         ))}
       </div>
-      <article>
+      <article key={s.id}>
         {!ptr ? (
           <div className="notice">
             {pair
-              ? "Pair to start"
+              ? s.pairingError || "Turn on the TV, then tap Pair TV"
               : s.status === "Accept on TV"
                 ? "Select Allow on your TV"
                 : live
@@ -408,6 +464,14 @@ function App() {
               <X />
             </button>
           </header>
+          {sheet === "Televisions" && (
+            <TVs
+              devices={s.devices || []}
+              id={s.id}
+              found={found}
+              manage={manage}
+            />
+          )}
           {live && (
             <>
               {sheet === "Power" && (
@@ -616,7 +680,10 @@ function App() {
                             const f = fav.includes(a.id)
                               ? fav.filter((i) => i !== a.id)
                               : [...fav, a.id];
-                            localStorage.fav = JSON.stringify(f);
+                            localStorage.setItem(
+                              s.id === "default" ? "fav" : "fav." + s.id,
+                              JSON.stringify(f),
+                            );
                             star(f);
                           }}
                         >
@@ -630,7 +697,7 @@ function App() {
               )}
             </>
           )}
-          {!live && s.status}
+          {!live && sheet !== "Televisions" && s.status}
           {error && <output>{error}</output>}
         </div>
       </dialog>

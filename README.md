@@ -1,6 +1,6 @@
 # ToadRemote
 
-A self-hosted remote for LG webOS TVs. Use the D-pad, swipe on the touchpad, or point your phone like a Magic Remote. No TV root access or LG account required.
+Control multiple LG webOS TVs from one self-hosted remote. Use the D-pad, swipe on the touchpad, or point your phone like a Magic Remote. No TV root access or LG account required.
 
 <p align="center">
   <img src="docs/screenshots/dpad.webp" width="32%" alt="D-pad with volume and channel controls">
@@ -32,6 +32,14 @@ cp .env.example .env
 2. Check the Traefik labels in [compose.yaml](compose.yaml), then run `docker compose up -d --build`.
 3. Turn on the TV, open your HTTPS URL, sign in, and tap **Pair TV**. Approve the prompt on the TV. If you’ve lost the remote, try a USB mouse.
 
+## Multiple TVs
+
+Tap the **TV name** to switch TVs. Each browser remembers its selection, so two people can control different TVs at the same time.
+
+To add a TV, turn it on and choose it under **Nearby** or enter its IP manually. Give it a name, save, then tap **Pair TV** and approve the prompt on that TV.
+
+Keep TVs on the same IPv4 `/24` subnet. See the [multi-TV guide](docs/guide.md#multiple-tvs) for discovery, Wake-on-LAN, and upgrades.
+
 ## Controls
 
 - **D-pad** — Hold an arrow, volume, or channel button to repeat.
@@ -40,7 +48,7 @@ cp .env.example .env
 
 On iPhone, open Safari and choose **Share → Add to Home Screen**.
 
-Tested on an LG OLED C1 and iPhone Duo. See the [guide](docs/guide.md) for Wake-on-LAN, troubleshooting, keyboard shortcuts, and development.
+Tested switching between LG OLED C1 and C5 TVs on an iPhone Duo. See the [guide](docs/guide.md) for Wake-on-LAN, troubleshooting, keyboard shortcuts, and development.
 
 ---
 

@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+import { isIPv4 } from "node:net";
 import http from "node:http";
 import fs from "node:fs";
 import udp from "node:dgram";
@@ -6,21 +8,51 @@ import { lookup } from "node:dns/promises";
 const env = process.env,
   mock = env.MOCK === "1",
   port = Number(env.PORT || 8080);
-const host = mock ? "127.0.0.1" : env.TV_IP!,
+const primary = mock ? "127.0.0.1" : env.TV_IP!,
   origin = mock ? "http://127.0.0.1:" + port : env.ORIGIN!;
-const dir = mock ? ".data" : "/data",
-  file = dir + "/key";
+const dir = mock ? env.MOCK_DIR || ".data" : "/data";
 fs.mkdirSync(dir, { recursive: true });
-let key = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
+
 if (
   !mock &&
   (!/^https:\/\/[\w.-]+$/.test(origin) ||
-    !host ||
+    !isIPv4(primary) ||
     !/^([\da-f]{2}:){5}[\da-f]{2}$/i.test(env.TV_MAC || ""))
 )
   throw Error("Check configuration");
 const clients = new WebSocketServer({ noServer: true, maxPayload: 8192 });
-const icons = new Map<string, string>();
+type Device = { id: string; name: string; ip: string; mac: string };
+const registry = dir + "/devices.json";
+const configs: Device[] = fs.existsSync(registry)
+  ? JSON.parse(fs.readFileSync(registry, "utf8"))
+  : [{ id: "default", name: "LG OLED C1", ip: primary, mac: env.TV_MAC || "" }];
+function save() {
+  fs.writeFileSync(registry + ".tmp", JSON.stringify(configs), { mode: 0o600 });
+  fs.renameSync(registry + ".tmp", registry);
+}
+const sessions = new Map<string, ReturnType<typeof session>>();
+const selected = new WeakMap<WS, string>();
+function sync(c: WS) {
+  if (c.readyState !== 1) return;
+  const id = selected.get(c) || "";
+  const current = sessions.get(id);
+  const devices = configs.map((d) => ({
+    ...d,
+    status: sessions.get(d.id)?.state.status,
+  }));
+  c.send(
+    JSON.stringify({
+      ...(current?.state || { status: "Choose TV" }),
+      id,
+      devices,
+      canWake: !!current?.device.mac || mock,
+    }),
+  );
+}
+function syncAll() {
+  for (const c of clients.clients) sync(c);
+}
+
 const server = http.createServer(async (req, res) => {
   const path = req.url === "/" ? "/index.html" : req.url || "";
   res.setHeader(
@@ -33,7 +65,7 @@ const server = http.createServer(async (req, res) => {
   res.setHeader("Permissions-Policy", "accelerometer=(self), gyroscope=(self)");
   if (path === "/healthz") return res.end("ok");
   if (path.startsWith("/icons/")) {
-    const source = icons.get(path);
+    const source = sessions.get(path.split("/")[2])?.icons.get(path);
     if (source)
       try {
         const result = await fetch(source, {
@@ -111,352 +143,405 @@ server.on("upgrade", async (req, socket, head) => {
     clients.emit("connection", s),
   );
 });
-let tv: WS | undefined,
-  pointer: WS | undefined,
-  seq = 0,
-  retry = 1000,
-  offUntil = 0;
-type Item = { id: string; title: string; icon?: string };
-const state = {
-  status: key ? "Connecting" : "Pair TV",
-  volume: null as number | null,
-  mute: false,
-  app: "",
-  apps: [] as Item[],
-  inputs: [] as Item[],
-  pointer: false,
-  focus: false,
-  power: "",
-  close: true,
-  ime: true,
-};
-function publish() {
-  const msg = JSON.stringify(state);
-  for (const c of clients.clients) if (c.readyState === 1) c.send(msg);
-}
-const pending = new Map<
-  string,
-  { fn: (p: any) => void; sub: boolean; fail: () => void }
->();
-function request(
-  uri: string,
-  payload = {},
-  fn = (p: any) => {},
-  sub = false,
-  fail = () => {},
-) {
-  if (tv?.readyState !== 1) return;
-  const id = String(++seq);
-  pending.set(id, { fn, sub, fail });
-  tv.send(
-    JSON.stringify({
-      id,
-      type: sub ? "subscribe" : "request",
-      uri: "ssap://" + uri,
-      payload,
-    }),
-  );
-  setTimeout(() => {
-    if (pending.get(id)?.sub === false) {
-      pending.delete(id);
-      fail();
-    }
-  }, 8000).unref();
-}
-const ime = "com.webos.service.ime/";
-function iconPath(icon: unknown) {
-  if (typeof icon !== "string" || !URL.canParse(icon)) return;
-  const url = new URL(icon);
-  if (
-    url.origin !== "http://" + host + ":3000" ||
-    url.username ||
-    url.password ||
-    !url.pathname.startsWith("/resources/")
-  )
-    return;
-  const path = "/icons/" + icons.size;
-  icons.set(path, url.href);
-  return "." + path;
-}
-function setup() {
-  icons.clear();
-  state.status = "Connected";
-  console.info("SSAP registered");
-  retry = 1000;
-  offUntil = 0;
-  state.close = state.ime = true;
-  request(
-    "audio/getVolume",
-    {},
-    (p) => {
-      const v = p.volumeStatus || p;
-      state.volume = v.volume;
-      state.mute = !!(v.muteStatus ?? v.muted ?? v.mute ?? state.mute);
-    },
-    true,
-  );
-  request(
-    "audio/getStatus",
-    {},
-    (p) => {
-      if (typeof p.mute === "boolean") state.mute = p.mute;
-    },
-    true,
-  );
-  request(
-    "com.webos.applicationManager/getForegroundAppInfo",
-    {},
-    (p) => (state.app = p.appId),
-    true,
-  );
-  request(
-    "com.webos.applicationManager/listLaunchPoints",
-    {},
-    (p) => {
-      if (p.launchPoints) icons.clear();
-      if (p.launchPoints)
-        state.apps = p.launchPoints
-          .filter((a: any) => a.id && a.title && a.visible !== false)
-          .map((a: any) => ({
-            id: a.id,
-            title: a.title,
-            icon: iconPath(a.icon),
-          }));
-    },
-    true,
-  );
-  request(
-    "tv/getExternalInputList",
-    {},
-    (p) =>
-      (state.inputs = (p.devices || []).map((a: any) => ({
-        id: a.id,
-        title: a.label || a.id,
-        app: a.appId,
-      }))),
-    true,
-  );
-  request(
-    ime + "registerRemoteKeyboard",
-    {},
-    (p) => (state.focus = !!p.currentWidget?.focus),
-    true,
-  );
-  request(
-    "com.webos.service.tvpower/power/getPowerState",
-    {},
-    (p) => (state.power = p.state),
-    true,
-  );
-  request("com.webos.service.networkinput/getPointerInputSocket", {}, (p) => {
-    if (!URL.canParse(p.socketPath)) return;
-    const u = new URL(p.socketPath);
-    if (u.hostname !== host || !["ws:", "wss:"].includes(u.protocol)) return;
-    const s = (pointer = new WS(u, {
-      rejectUnauthorized: false,
-      handshakeTimeout: 5000,
-    }));
-    s.on("error", () => s.terminate())
-      .on("open", () => {
-        state.pointer = true;
-        console.info("Pointer connected");
-        publish();
-      })
-      .on("close", () => {
-        if (pointer === s) {
-          state.pointer = false;
-          publish();
-          tv?.terminate();
-        }
-      });
-  });
-}
-let reconnectTimer: NodeJS.Timeout | undefined;
-let wakeUntil = 0;
-const waking = () => Date.now() < wakeUntil;
-
-function connect() {
-  clearTimeout(reconnectTimer);
-  if (tv) return;
-  if (waking()) state.status = "Waking…";
-  else if (!key) state.status = "Pairing";
-  else if (!["Unavailable", "Standby likely"].includes(state.status))
-    state.status = "Connecting";
-  publish();
-  const s = (tv = new WS("ws://" + host + ":" + (mock ? 39001 : 3000), {
-    handshakeTimeout: waking() ? 1200 : 4500,
-  }));
-  let registered = false,
-    alive = true,
-    prompt = false;
-  const timer = setTimeout(() => s.terminate(), 45000);
-  const registrationDeadline = waking()
-    ? setTimeout(() => {
-        if (!registered && !prompt) s.terminate();
-      }, 6000)
-    : undefined;
-  const ping = setInterval(() => {
-    if (!alive) return s.terminate();
-    alive = false;
-    if (s.readyState === 1) s.ping();
-  }, 15000);
-  s.on("pong", () => (alive = true));
-  s.on("open", () =>
-    s.send(
+function session(device: Device) {
+  const host = mock ? "127.0.0.1" : device.ip;
+  const file =
+    dir + "/" + (device.id === "default" ? "key" : device.id + ".key");
+  let key = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
+  const pinFile = file + ".tls";
+  let pin = fs.existsSync(pinFile) ? fs.readFileSync(pinFile, "utf8") : "";
+  const icons = new Map<string, string>();
+  let disposed = false;
+  let previous = "";
+  let tv: WS | undefined,
+    pointer: WS | undefined,
+    seq = 0,
+    retry = 1000,
+    offUntil = 0;
+  type Item = { id: string; title: string; icon?: string };
+  const state = {
+    pairingError: "",
+    status: key ? "Connecting" : "Pair TV",
+    volume: null as number | null,
+    mute: false,
+    app: "",
+    apps: [] as Item[],
+    inputs: [] as Item[],
+    pointer: false,
+    focus: false,
+    power: "",
+    close: true,
+    ime: true,
+  };
+  function publish() {
+    if (disposed) return;
+    const changed = previous !== state.status;
+    previous = state.status;
+    for (const c of clients.clients)
+      if (changed || selected.get(c) === device.id) sync(c);
+  }
+  const pending = new Map<
+    string,
+    { fn: (p: any) => void; sub: boolean; fail: () => void }
+  >();
+  function request(
+    uri: string,
+    payload = {},
+    fn = (p: any) => {},
+    sub = false,
+    fail = () => {},
+  ) {
+    if (tv?.readyState !== 1) return;
+    const id = String(++seq);
+    pending.set(id, { fn, sub, fail });
+    tv.send(
       JSON.stringify({
-        id: "register_0",
-        type: "register",
-        payload: {
-          pairingType: "PROMPT",
-          "client-key": key || undefined,
-          manifest: {
-            manifestVersion: 1,
-            appVersion: "1.0",
-            permissions:
-              "LAUNCH CLOSE CONTROL_AUDIO CONTROL_INPUT_MEDIA_PLAYBACK CONTROL_INPUT_TV CONTROL_POWER READ_APP_STATUS READ_INPUT_DEVICE_LIST READ_RUNNING_APPS READ_POWER_STATE CONTROL_INPUT_TEXT CONTROL_MOUSE_AND_KEYBOARD READ_INSTALLED_APPS READ_CURRENT_CHANNEL".split(
-                " ",
-              ),
-          },
-        },
+        id,
+        type: sub ? "subscribe" : "request",
+        uri: "ssap://" + uri,
+        payload,
       }),
-    ),
-  );
-  s.on("error", () => s.terminate()).on("close", () => {
-    clearInterval(ping);
-    clearTimeout(registrationDeadline);
-    clearTimeout(timer);
-    tv = undefined;
-    pointer?.terminate();
-    pointer = undefined;
-    pending.clear();
-    Object.assign(state, {
-      volume: null,
-      pointer: false,
-      focus: false,
-      power: "",
-      app: "",
-      status:
-        !key || (prompt && !registered)
-          ? "Pair TV"
-          : waking()
-            ? "Waking…"
-            : Date.now() < offUntil
-              ? "Standby likely"
-              : "Unavailable",
-    });
-    publish();
-    if (state.status !== "Pair TV")
-      reconnectTimer = setTimeout(
-        connect,
-        waking() ? 400 : (retry = Math.min(retry * 2, 15000)),
-      );
-  });
-  s.on("message", (raw) => {
-    let m;
-    try {
-      m = JSON.parse(raw.toString());
-    } catch {
-      return;
-    }
-    const p = m.payload || {};
-    if (m.type === "registered") {
-      clearTimeout(timer);
-      registered = true;
-      wakeUntil = 0;
-      clearTimeout(registrationDeadline);
-      if (p["client-key"]) {
-        key = p["client-key"];
-        fs.writeFileSync(file + ".tmp", key, { mode: 0o600 });
-        fs.renameSync(file + ".tmp", file);
-      }
-      setup();
-    } else if (m.id === "register_0") {
-      if (m.type === "error") {
-        prompt = true;
-        s.close();
-      } else {
-        prompt = true;
-        state.status = "Accept on TV";
-      }
-    } else {
-      const job = pending.get(m.id);
-      if (!job) return;
-      if (m.type === "error" || p.returnValue === false) {
-        pending.delete(m.id);
-        job.fail();
-        console.warn("TV request rejected", m.error?.slice(0, 60));
-      } else {
-        if (!job.sub) pending.delete(m.id);
-        job.fn(p);
-      }
-    }
-    publish();
-  });
-}
-const buttons =
-  "UP DOWN LEFT RIGHT ENTER HOME BACK EXIT MENU QMENU RED GREEN YELLOW BLUE 0 1 2 3 4 5 6 7 8 9".split(
-    " ",
-  );
-const actions: Record<string, string> = {
-  up: "audio/volumeUp",
-  down: "audio/volumeDown",
-  channelUp: "tv/channelUp",
-  channelDown: "tv/channelDown",
-  off: "system/turnOff",
-  play: "media.controls/play",
-  pause: "media.controls/pause",
-  stop: "media.controls/stop",
-  rewind: "media.controls/rewind",
-  fastForward: "media.controls/fastForward",
-  enter: ime + "sendEnterKey",
-  delete: ime + "deleteCharacters",
-};
-function wake() {
-  if (waking()) return;
-  wakeUntil = Date.now() + 45000;
-  retry = 1000;
-  state.status = "Waking…";
-  publish();
-  // Replace any slow background attempt with the short wake timeout.
-  if (tv?.readyState === WS.CONNECTING) tv.terminate();
-  if (mock) return connect();
-  const mac = Buffer.from(env.TV_MAC!.replaceAll(":", ""), "hex"),
-    packet = Buffer.concat([Buffer.alloc(6, 255), ...Array(16).fill(mac)]);
-  const sock = udp.createSocket("udp4");
-  sock.on("error", () => sock.close());
-  sock.bind(() => {
-    sock.setBroadcast(true);
-    sock.send(packet, 9, host);
-    sock.send(packet, 9, env.BROADCAST || "255.255.255.255", () =>
-      sock.close(),
     );
-  });
-  if (key) connect();
-}
-clients.on("connection", (c) => {
-  c.send(JSON.stringify(state));
-  let count = 0,
-    start = Date.now();
-  c.on("message", (raw) => {
-    if (Date.now() - start > 1000) {
-      count = 0;
-      start = Date.now();
-    }
-    if (++count > 150) return c.close(1008);
-    let a;
-    try {
-      a = JSON.parse(raw.toString());
-    } catch {
+    setTimeout(() => {
+      if (pending.get(id)?.sub === false) {
+        pending.delete(id);
+        fail();
+      }
+    }, 8000).unref();
+  }
+  const ime = "com.webos.service.ime/";
+  function iconPath(icon: unknown) {
+    if (typeof icon !== "string" || !URL.canParse(icon)) return;
+    const url = new URL(icon);
+    if (
+      url.origin !== "http://" + host + ":3000" ||
+      url.username ||
+      url.password ||
+      !url.pathname.startsWith("/resources/")
+    )
       return;
-    }
-    if (!Array.isArray(a)) return;
-    const [cmd, x, y] = a;
-    if (typeof cmd !== "string") return;
-    if (cmd === "ping") return c.send("null");
+    const path = "/icons/" + device.id + "/" + icons.size;
+    icons.set(path, url.href);
+    return "." + path;
+  }
+  function setup() {
+    icons.clear();
+    state.status = "Connected";
+    console.info("SSAP registered");
+    retry = 1000;
+    offUntil = 0;
+    state.close = state.ime = true;
+    request(
+      "audio/getVolume",
+      {},
+      (p) => {
+        const v = p.volumeStatus || p;
+        state.volume = v.volume;
+        state.mute = !!(v.muteStatus ?? v.muted ?? v.mute ?? state.mute);
+      },
+      true,
+    );
+    request(
+      "audio/getStatus",
+      {},
+      (p) => {
+        if (typeof p.mute === "boolean") state.mute = p.mute;
+      },
+      true,
+    );
+    request(
+      "com.webos.applicationManager/getForegroundAppInfo",
+      {},
+      (p) => (state.app = p.appId),
+      true,
+    );
+    request(
+      "com.webos.applicationManager/listLaunchPoints",
+      {},
+      (p) => {
+        if (p.launchPoints) icons.clear();
+        if (p.launchPoints)
+          state.apps = p.launchPoints
+            .filter((a: any) => a.id && a.title && a.visible !== false)
+            .map((a: any) => ({
+              id: a.id,
+              title: a.title,
+              icon: iconPath(a.icon),
+            }));
+      },
+      true,
+    );
+    request(
+      "tv/getExternalInputList",
+      {},
+      (p) =>
+        (state.inputs = (p.devices || []).map((a: any) => ({
+          id: a.id,
+          title: a.label || a.id,
+          app: a.appId,
+        }))),
+      true,
+    );
+    request(
+      ime + "registerRemoteKeyboard",
+      {},
+      (p) => (state.focus = !!p.currentWidget?.focus),
+      true,
+    );
+    request(
+      "com.webos.service.tvpower/power/getPowerState",
+      {},
+      (p) => (state.power = p.state),
+      true,
+    );
+    request("com.webos.service.networkinput/getPointerInputSocket", {}, (p) => {
+      if (!URL.canParse(p.socketPath)) return;
+      const u = new URL(p.socketPath);
+      if (u.hostname !== host || !["ws:", "wss:"].includes(u.protocol)) return;
+      const s = (pointer = new WS(u, {
+        rejectUnauthorized: false,
+        handshakeTimeout: 5000,
+      }));
+      s.on("error", () => s.terminate())
+        .on("open", () => {
+          state.pointer = true;
+          console.info("Pointer connected");
+          publish();
+        })
+        .on("close", () => {
+          if (pointer === s) {
+            state.pointer = false;
+            publish();
+            tv?.terminate();
+          }
+        });
+    });
+  }
+  let reconnectTimer: NodeJS.Timeout | undefined;
+  let wakeUntil = 0;
+  const waking = () => Date.now() < wakeUntil;
+
+  function connect(legacy = false) {
+    clearTimeout(reconnectTimer);
+    if (tv || disposed) return;
+    const pairing =
+      !key || state.status === "Pair TV" || state.status === "Pairing";
+    const secure =
+      !!pin ||
+      (mock ? !!env.MOCK_TLS_DIR && device.ip !== primary : !legacy && !key);
+    state.pairingError = "";
+    if (waking()) state.status = "Waking…";
+    else if (pairing) state.status = "Pairing";
+    else if (!["Off or offline", "Standby likely"].includes(state.status))
+      state.status = "Connecting";
+    publish();
+    const port = mock
+      ? device.ip === primary
+        ? 39001
+        : 39002
+      : secure
+        ? 3001
+        : 3000;
+    const s = (tv = new WS((secure ? "wss://" : "ws://") + host + ":" + port, {
+      handshakeTimeout: waking() ? 1200 : 4500,
+      // webOS uses a self-signed certificate. Pin it on approved pairing.
+      rejectUnauthorized: false,
+    }));
+    let fingerprint = "",
+      opened = false,
+      failure = "";
+    if (secure)
+      s.on("upgrade", (response) => {
+        fingerprint =
+          (response.socket as import("node:tls").TLSSocket).getPeerCertificate()
+            ?.fingerprint256 || "";
+      });
+    let registered = false,
+      alive = true,
+      prompt = false;
+    const timer = setTimeout(() => s.terminate(), 45000);
+    const registrationDeadline = waking()
+      ? setTimeout(() => {
+          if (!registered && !prompt) s.terminate();
+        }, 6000)
+      : undefined;
+    const ping = setInterval(() => {
+      if (!alive) return s.terminate();
+      alive = false;
+      if (s.readyState === 1) s.ping();
+    }, 15000);
+    s.on("pong", () => (alive = true));
+    s.on("open", () => {
+      opened = true;
+      if (secure && (!fingerprint || (pin && pin !== fingerprint))) {
+        failure =
+          "TV certificate changed. Verify the TV before removing and adding it again.";
+        return s.terminate();
+      }
+      s.send(
+        JSON.stringify({
+          id: "register_0",
+          type: "register",
+          payload: {
+            pairingType: "PROMPT",
+            "client-key": key || undefined,
+            manifest: {
+              manifestVersion: 1,
+              appVersion: "1.0",
+              permissions:
+                "LAUNCH CLOSE CONTROL_AUDIO CONTROL_INPUT_MEDIA_PLAYBACK CONTROL_INPUT_TV CONTROL_POWER READ_APP_STATUS READ_INPUT_DEVICE_LIST READ_RUNNING_APPS READ_POWER_STATE CONTROL_INPUT_TEXT CONTROL_MOUSE_AND_KEYBOARD READ_INSTALLED_APPS READ_CURRENT_CHANNEL".split(
+                  " ",
+                ),
+            },
+          },
+        }),
+      );
+    });
+    s.on("error", () => s.terminate()).on("close", (code, reason) => {
+      clearInterval(ping);
+      clearTimeout(registrationDeadline);
+      clearTimeout(timer);
+      tv = undefined;
+      if (disposed) return;
+      if (!mock && secure && !opened && !pin && !key) return connect(true);
+      if (!registered && (pairing || prompt || failure)) {
+        state.pairingError =
+          failure ||
+          (reason.toString().includes("Try Again Later")
+            ? "TV is busy or starting up. Wait a moment and retry."
+            : prompt
+              ? "Pairing expired or was declined. Tap Pair TV to retry."
+              : opened
+                ? "TV closed the connection. Check mobile control settings and retry."
+                : "No response. Turn on the TV and check its IP address.");
+        console.warn(
+          "Pairing failed",
+          device.id,
+          port,
+          code,
+          state.pairingError,
+        );
+      }
+      pointer?.terminate();
+      pointer = undefined;
+      pending.clear();
+      Object.assign(state, {
+        volume: null,
+        pointer: false,
+        focus: false,
+        power: "",
+        app: "",
+        status:
+          !key || !!state.pairingError || (prompt && !registered)
+            ? "Pair TV"
+            : waking()
+              ? "Waking…"
+              : Date.now() < offUntil
+                ? "Standby likely"
+                : "Off or offline",
+      });
+      publish();
+      if (state.status !== "Pair TV")
+        reconnectTimer = setTimeout(
+          connect,
+          waking() ? 400 : (retry = Math.min(retry * 2, 15000)),
+        );
+    });
+    s.on("message", (raw) => {
+      if (disposed) return;
+      let m;
+      try {
+        m = JSON.parse(raw.toString());
+      } catch {
+        return;
+      }
+      const p = m.payload || {};
+      if (m.type === "registered") {
+        clearTimeout(timer);
+        registered = true;
+        wakeUntil = 0;
+        clearTimeout(registrationDeadline);
+        if (p["client-key"]) {
+          if (secure && !pin) {
+            pin = fingerprint;
+            fs.writeFileSync(pinFile, pin, { mode: 0o600 });
+          }
+          console.info("Paired", device.id, port);
+          key = p["client-key"];
+          fs.writeFileSync(file + ".tmp", key, { mode: 0o600 });
+          fs.renameSync(file + ".tmp", file);
+        }
+        setup();
+      } else if (m.id === "register_0") {
+        if (m.type === "error") {
+          prompt = true;
+          failure =
+            "TV rejected pairing. Check mobile control settings and retry.";
+          s.close();
+        } else {
+          prompt = true;
+          state.status = "Accept on TV";
+        }
+      } else {
+        const job = pending.get(m.id);
+        if (!job) return;
+        if (m.type === "error" || p.returnValue === false) {
+          pending.delete(m.id);
+          job.fail();
+          console.warn("TV request rejected", m.error?.slice(0, 60));
+        } else {
+          if (!job.sub) pending.delete(m.id);
+          job.fn(p);
+        }
+      }
+      publish();
+    });
+  }
+  const buttons =
+    "UP DOWN LEFT RIGHT ENTER HOME BACK EXIT MENU QMENU RED GREEN YELLOW BLUE 0 1 2 3 4 5 6 7 8 9".split(
+      " ",
+    );
+  const actions: Record<string, string> = {
+    up: "audio/volumeUp",
+    down: "audio/volumeDown",
+    channelUp: "tv/channelUp",
+    channelDown: "tv/channelDown",
+    off: "system/turnOff",
+    play: "media.controls/play",
+    pause: "media.controls/pause",
+    stop: "media.controls/stop",
+    rewind: "media.controls/rewind",
+    fastForward: "media.controls/fastForward",
+    enter: ime + "sendEnterKey",
+    delete: ime + "deleteCharacters",
+  };
+  function wake() {
+    if (waking() || (!mock && !device.mac)) return;
+    wakeUntil = Date.now() + 45000;
+    retry = 1000;
+    state.status = "Waking…";
+    publish();
+    // Replace any slow background attempt with the short wake timeout.
+    if (tv?.readyState === WS.CONNECTING) tv.terminate();
+    if (mock) return connect();
+    const mac = Buffer.from(device.mac.replaceAll(":", ""), "hex"),
+      packet = Buffer.concat([Buffer.alloc(6, 255), ...Array(16).fill(mac)]);
+    const sock = udp.createSocket("udp4");
+    sock.on("error", () => sock.close());
+    sock.bind(() => {
+      sock.setBroadcast(true);
+      sock.send(packet, 9, host);
+      sock.send(packet, 9, env.BROADCAST || "255.255.255.255", () =>
+        sock.close(),
+      );
+    });
+    if (key) connect();
+  }
+  function command(c: WS, cmd: string, x: any, y: any) {
     if (cmd === "pair" && state.status === "Pair TV") return connect();
     if (
       cmd === "wake" &&
-      ["Standby likely", "Unavailable"].includes(state.status)
+      ["Standby likely", "Off or offline"].includes(state.status)
     )
       return wake();
     if (state.status !== "Connected") return;
@@ -502,7 +587,150 @@ clients.on("connection", (c) => {
           (cmd === "move" ? "\ndown:0" : "") +
           "\n\n",
       );
+  }
+  return {
+    state,
+    device,
+    icons,
+    command,
+    start() {
+      if (key || (mock && device.id === "default")) connect();
+    },
+    stop() {
+      disposed = true;
+      clearTimeout(reconnectTimer);
+      tv?.terminate();
+      pointer?.terminate();
+      pending.clear();
+      if (fs.existsSync(file)) fs.unlinkSync(file);
+      if (fs.existsSync(pinFile)) fs.unlinkSync(pinFile);
+    },
+  };
+}
+function install(d: Device) {
+  const item = session(d);
+  sessions.set(d.id, item);
+  item.start();
+}
+for (const d of configs) install(d);
+function allowed(ip: unknown): ip is string {
+  return (
+    typeof ip === "string" &&
+    isIPv4(ip) &&
+    ip.startsWith(primary.slice(0, primary.lastIndexOf(".") + 1)) &&
+    !/\.(0|255)$/.test(ip) &&
+    (!mock || ip === "127.0.0.2" || ip === primary)
+  );
+}
+const validMac = (m: unknown) =>
+  typeof m === "string" &&
+  /^([a-f0-9]{2}:){5}[a-f0-9]{2}$/i.test(m) &&
+  m !== "00:00:00:00:00:00" &&
+  !(parseInt(m.slice(0, 2), 16) & 1);
+function discovered() {
+  if (mock) return [{ ip: "127.0.0.2", mac: "02:00:00:00:00:02" }];
+  try {
+    const scan = JSON.parse(
+      fs.readFileSync("/discovery/results/scan.json", "utf8"),
+    );
+    if (Date.now() - scan.at < 75000)
+      return scan.devices
+        .filter((d: Device) => allowed(d.ip))
+        .map((d: Device) => ({ ip: d.ip, mac: validMac(d.mac) ? d.mac : "" }));
+  } catch {}
+  return [];
+}
+clients.on("connection", (c) => {
+  selected.set(c, sessions.has("default") ? "default" : "");
+  sync(c);
+  let count = 0,
+    start = Date.now();
+  c.on("message", (raw) => {
+    if (Date.now() - start > 1000) {
+      count = 0;
+      start = Date.now();
+    }
+    if (++count > 150) return c.close(1008);
+    let a;
+    try {
+      a = JSON.parse(raw.toString());
+    } catch {
+      return;
+    }
+    if (!Array.isArray(a)) return;
+    const [cmd, x, y] = a;
+    if (typeof cmd !== "string") return;
+    if (cmd === "ping") return c.send("null");
+
+    const error = (error: string) => c.send(JSON.stringify({ error }));
+    if (cmd === "select") {
+      if (!sessions.has(x)) return error("Choose an available TV");
+      selected.set(c, x);
+      sync(c);
+      c.send(JSON.stringify({ selected: true }));
+      return;
+    }
+    if (cmd === "discover")
+      return c.send(JSON.stringify({ found: discovered() }));
+    if (cmd === "add" || cmd === "edit") {
+      const name = typeof x?.name === "string" ? x.name.trim() : "";
+      const mac =
+        typeof x?.mac === "string"
+          ? x.mac.trim().replaceAll("-", ":").toLowerCase()
+          : "";
+      if (!name || name.length > 36) return error("Enter a TV name");
+      if (mac && !validMac(mac)) return error("Check the MAC address");
+      const existing = cmd === "edit" ? sessions.get(x.id) : undefined;
+      if (cmd === "edit" && !existing) return error("TV no longer available");
+      if (
+        configs.some(
+          (d) =>
+            d.id !== existing?.device.id && mac && d.mac.toLowerCase() === mac,
+        )
+      )
+        return error("MAC already saved");
+      if (existing) {
+        Object.assign(existing.device, { name, mac });
+      } else {
+        if (configs.length >= 16) return error("Up to 16 TVs supported");
+        if (!allowed(x.ip))
+          return error("Use an IPv4 address on the original TV’s /24 network");
+        if (configs.some((d) => d.ip === x.ip))
+          return error("TV already saved");
+        const d = { id: randomUUID(), ip: x.ip, name, mac };
+        configs.push(d);
+        install(d);
+        selected.set(c, d.id);
+      }
+      save();
+      syncAll();
+      c.send(JSON.stringify({ saved: true }));
+      return;
+    }
+    if (cmd === "remove") {
+      const current = sessions.get(x);
+      if (!current) return error("TV no longer available");
+      configs.splice(configs.indexOf(current.device), 1);
+      save();
+      sessions.delete(x);
+      current.stop();
+      for (const peer of clients.clients)
+        if (selected.get(peer) === x) selected.set(peer, "");
+      syncAll();
+      c.send(JSON.stringify({ saved: true }));
+      return;
+    }
+    const id = selected.get(c);
+    if (!id) return;
+    if (
+      cmd === "tv" &&
+      x === id &&
+      Array.isArray(y) &&
+      typeof y[0] === "string"
+    )
+      sessions.get(id)?.command(c, y[0], y[1], y[2]);
+    else if (cmd !== "tv" && id === "default")
+      sessions.get(id)?.command(c, cmd, x, y);
   });
 });
 server.listen(port, mock ? "127.0.0.1" : "0.0.0.0");
-if (key || mock) connect();

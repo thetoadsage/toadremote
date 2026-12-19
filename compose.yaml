@@ -7,7 +7,7 @@ services:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     mem_limit: 192m
-    volumes: [pairing:/data]
+    volumes: [pairing:/data, discovery:/discovery:ro]
     networks: [aio]
     environment:
       TV_IP: ${TV_IP:?Set TV_IP in .env}
@@ -28,9 +28,20 @@ services:
       traefik.http.routers.toadremote.middlewares: authelia@docker
       traefik.http.services.toadremote.loadbalancer.server.port: '8080'
       com.centurylinklabs.watchtower.enable: 'false'
+  discovery:
+    build: .
+    command: ["node", "discovery.mjs"]
+    network_mode: host
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 64m
+    volumes: [discovery:/discovery]
 networks:
   aio:
     external: true
     name: ${PROXY_NETWORK:?Set PROXY_NETWORK in .env}
 volumes:
   pairing:
+  discovery:
