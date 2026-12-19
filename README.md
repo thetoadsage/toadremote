@@ -41,3 +41,7 @@ cp .env.example .env
 On iPhone, open Safari and choose **Share → Add to Home Screen**.
 
 Tested on an LG OLED C1 and iPhone Duo. See the [guide](docs/guide.md) for Wake-on-LAN, troubleshooting, keyboard shortcuts, and development.
+
+---
+
+[MIT License](LICENSE) · [GitHub Sponsors](https://github.com/sponsors/thetoadsage) · [Ko-fi](https://ko-fi.com/kingtoad)

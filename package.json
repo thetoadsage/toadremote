@@ -1,6 +1,7 @@
 {
   "name": "toadremote",
   "version": "1.0.0",
+  "license": "MIT",
   "description": "Self-hosted LG webOS remote with motion pointing, touchpad and keyboard",
   "scripts": {
     "test": "node test.mjs",
