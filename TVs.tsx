@@ -98,34 +98,47 @@ export function TVs({
     );
   return (
     <>
-      {devices.map((d) => (
-        <section key={d.id} className="tvrow">
-          <button onClick={() => manage("select", d.id)}>
-            <Tv />
-            <div>
-              {d.name}
-              <small className={d.status === "Connected" ? "on" : ""}>
-                {d.status} · {d.ip}
-              </small>
-            </div>
-            {d.id === id && <Check color="#a5ffcd" />}
+      {!!devices.length && (
+        <div className="preferences">
+          {devices.map((d) => (
+            <section key={d.id} className="tvrow">
+              <button
+                aria-current={d.id === id || undefined}
+                onClick={() => manage("select", d.id)}
+              >
+                <Tv />
+                <div>
+                  {d.name}
+                  <small className={d.status === "Connected" ? "on" : ""}>
+                    {d.status} · {d.ip}
+                  </small>
+                </div>
+                {d.id === id && <Check color="#a5ffcd" />}
+              </button>
+              <button
+                className="trailing"
+                aria-label={"Edit " + d.name}
+                onClick={() => set(d)}
+              >
+                <Pencil size={18} />
+              </button>
+            </section>
+          ))}
+        </div>
+      )}
+      {nearby.length > 0 && <h3>Nearby</h3>}
+      <div className="preferences">
+        {nearby.map((d) => (
+          <button key={d.ip} onClick={() => set(d)}>
+            <Plus />
+            LG TV · {d.ip}
           </button>
-          <button aria-label={"Edit " + d.name} onClick={() => set(d)}>
-            <Pencil size={18} />
-          </button>
-        </section>
-      ))}
-      {nearby.length > 0 && <strong>Nearby</strong>}
-      {nearby.map((d) => (
-        <button key={d.ip} onClick={() => set(d)}>
+        ))}
+        <button onClick={() => set({})}>
           <Plus />
-          LG TV · {d.ip}
+          Add TV manually
         </button>
-      ))}
-      <button onClick={() => set({})}>
-        <Plus />
-        Add TV manually
-      </button>
+      </div>
     </>
   );
 }

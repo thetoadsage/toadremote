@@ -1,9 +1,57 @@
-// Host networking is only needed for SSDP. No HTTP listener or pairing data.
+// Host networking for SSDP and Wake-on-LAN. No HTTP listener or pairing data.
 import udp from "node:dgram";
 import fs from "node:fs";
-import { isIPv4 } from "node:net";
+import { createServer, isIPv4 } from "node:net";
 const target = "urn:lge-com:service:webos-second-screen:1";
 const dir = process.env.DISCOVERY_DIR || "/discovery/results";
+// Only a six-byte MAC crosses the shared socket. The destination stays fixed.
+const broadcast = process.env.BROADCAST;
+if (broadcast) {
+  if (!isIPv4(broadcast)) throw Error("Invalid BROADCAST");
+  const path = dir + "/wake.sock";
+  fs.rmSync(path, { force: true });
+  const relay = createServer({ allowHalfOpen: true }, (client) => {
+    client.on("error", () => client.destroy());
+    client.setTimeout(2500, () => client.destroy());
+    let mac = Buffer.alloc(0);
+    client.on("data", (part) => {
+      if (mac.length + part.length > 6) return client.destroy();
+      mac = Buffer.concat([mac, part]);
+    });
+    client.on("end", () => {
+      if (mac.length !== 6 || mac[0] & 1 || mac.equals(Buffer.alloc(6)))
+        return client.end("invalid MAC");
+      const packet = Buffer.concat([
+        Buffer.alloc(6, 255),
+        ...Array(16).fill(mac),
+      ]);
+      const socket = udp.createSocket("udp4");
+      let sent = 0;
+      let timer;
+      function finish() {
+        clearTimeout(timer);
+        socket.close();
+        const result = `broadcast ${sent}/3`;
+        console.info("Wake", result);
+        client.end(result);
+      }
+      function send() {
+        socket.send(packet, 9, broadcast, (err) => {
+          if (err || ++sent === 3) return finish();
+          timer = setTimeout(send, 300);
+        });
+      }
+      socket.once("error", finish);
+      socket.bind(() => {
+        socket.setBroadcast(true);
+        send();
+      });
+    });
+  });
+  relay.maxConnections = 16;
+  relay.listen(path, () => fs.chmodSync(path, 0o600));
+}
+
 function scan() {
   const socket = udp.createSocket("udp4");
   const found = new Set();

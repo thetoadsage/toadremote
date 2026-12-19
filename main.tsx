@@ -1,3 +1,4 @@
+import { Library, Slots, type Item } from "./Library";
 import { TVs } from "./TVs";
 import React, { useEffect, useState, useRef } from "react";
 import { createRoot } from "react-dom/client";
@@ -8,6 +9,8 @@ import {
   Cable,
   Settings,
   Wrench,
+  Tv,
+  Smartphone,
   ChevronUp,
   ChevronDown,
   ChevronLeft,
@@ -27,7 +30,10 @@ import {
   Hash,
   SlidersHorizontal,
   X,
-  Star,
+  Timer,
+  MonitorOff,
+  Monitor,
+  Zap,
   Delete,
   CornerDownLeft,
   Send,
@@ -104,6 +110,7 @@ function Key({
   );
 }
 function Pad({ gain }: { gain: number }) {
+  const [hint, showHint] = useState(!localStorage.padLearned);
   const points = useRef(new Map<number, number[]>()).current,
     tap = useRef(0);
   useEffect(() => {
@@ -119,6 +126,10 @@ function Pad({ gain }: { gain: number }) {
       className="pad"
       onPointerDown={(e) => {
         e.currentTarget.setPointerCapture(e.pointerId);
+        if (hint) {
+          showHint(false);
+          localStorage.padLearned = "1";
+        }
         points.set(e.pointerId, [e.clientX, e.clientY]);
         tap.current = points.size === 1 ? Date.now() : 0;
       }}
@@ -145,11 +156,56 @@ function Pad({ gain }: { gain: number }) {
       onPointerCancel={(e) => points.delete(e.pointerId)}
       onWheel={(e) => send("scroll", 0, Math.sign(e.deltaY))}
     >
-      <Scan size={42} />
+      <div className="padguide">
+        <Scan size={42} />
+        {hint && (
+          <div>
+            Swipe to move · Tap to click
+            <br />
+            Scroll with two fingers
+          </div>
+        )}
+      </div>
     </div>
   );
 }
-type Item = { id: string; title: string; app?: string; icon?: string };
+function SleepTime({ at }: { at: number }) {
+  const [now, tick] = useState(Date.now);
+  useEffect(() => {
+    const id = setInterval(() => tick(Date.now()), 10000);
+    return () => clearInterval(id);
+  }, []);
+  return <>Sleep in {Math.max(1, Math.ceil((at - now) / 60000))} min</>;
+}
+function VolumeSlider({ volume, limit }: { volume: number; limit: number }) {
+  const [draft, change] = useState<number | null>(null);
+  return (
+    <form
+      className="adjust"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (draft !== null) send("volume", draft);
+        change(null);
+      }}
+    >
+      <div className="tuning">
+        <label>
+          Volume <b>{draft ?? volume}</b>
+          <input
+            type="range"
+            min="0"
+            max={limit}
+            value={draft ?? volume}
+            onChange={(e) => change(+e.target.value)}
+          />
+        </label>
+      </div>
+      <button className="save" disabled={draft === null}>
+        Set volume
+      </button>
+    </form>
+  );
+}
 function App() {
   const [s, set] = useState<any>({}),
     [sheet, open] = useState(""),
@@ -162,6 +218,9 @@ function App() {
     [fav, star] = useState<string[]>(JSON.parse(localStorage.fav || "[]")),
     [error, warn] = useState(""),
     [value, edit] = useState("");
+  const [slot, chooseSlot] = useState(0);
+  const [shortcutOrigin, origin] = useState("Shortcuts");
+  const [pins, pin] = useState<string[]>([]);
   const [found, scan] = useState([]);
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
@@ -209,6 +268,7 @@ function App() {
             edit("");
             open(target ? "" : "Televisions");
             const storage = target === "default" ? "fav" : "fav." + target;
+            pin(JSON.parse(localStorage.getItem("pins." + target) || "[]"));
             star(JSON.parse(localStorage.getItem(storage) || "[]"));
           }
 
@@ -234,8 +294,10 @@ function App() {
   const live = s.status === "Connected",
     ptr = live && s.pointer;
   useEffect(() => {
-    if (sheet) dialog.current?.showModal();
-    else {
+    if (sheet) {
+      dialog.current?.showModal();
+      dialog.current?.scrollTo(0, 0);
+    } else {
       dialog.current?.close();
       edit("");
     }
@@ -285,10 +347,59 @@ function App() {
     inputs: Item[] = s.inputs || [],
     input = inputs.find((i) => i.app && i.app === s.app),
     active = apps.find((i) => i.id === s.app);
+  const dark = s.power === "Screen Off";
+  const output =
+    (
+      {
+        external_arc: "HDMI ARC",
+        tv_speaker: "TV speakers",
+        external_optical: "Optical",
+        bt_soundbar: "Bluetooth",
+      } as Record<string, string>
+    )[s.output] ||
+    s.output?.replaceAll("_", " ") ||
+    "Audio";
+  const choices = [
+    ...inputs.map((i) => ({ ...i, cmd: "input" })),
+    ...apps.map((i) => ({ ...i, cmd: "launch" })),
+  ];
+  const shortcuts = pins
+    .map((key) => choices.find((i) => i.cmd + ":" + i.id === key))
+    .map((i, index) =>
+      i ? (
+        <button
+          key={pins[index]}
+          disabled={!live}
+          onClick={() => {
+            send(i.cmd, i.id);
+            open("");
+          }}
+        >
+          <div>{i.title}</div>
+        </button>
+      ) : null,
+    );
+  function assign(index: number, key: string) {
+    const next = Array.from({ length: 4 }, (_, i) => pins[i] || "");
+    next[index] = key;
+    localStorage.setItem("pins." + s.id, JSON.stringify(next));
+    pin(next);
+  }
+  const parentSheet =
+    sheet === "Pick shortcut"
+      ? shortcutOrigin
+      : sheet === "Sleep timer"
+        ? "Power"
+        : sheet === "Customize shortcuts"
+          ? "ToadRemote settings"
+          : sheet === "TV settings" || sheet === "ToadRemote settings"
+            ? "Settings"
+            : "";
   const show = (name: string, icon: React.ReactNode, ok = true) => (
     <button
       disabled={!live || !ok}
       aria-label={name}
+      aria-haspopup="dialog"
       onClick={() => {
         buzz();
         open(name);
@@ -302,31 +413,63 @@ function App() {
       {icon}
     </Key>
   );
+  const title =
+    sheet === "Pick shortcut"
+      ? "Shortcut " + (slot + 1)
+      : sheet === "Customize shortcuts"
+        ? "Shortcuts"
+        : sheet;
+  function favorite(id: string) {
+    const next = fav.includes(id) ? fav.filter((i) => i !== id) : [...fav, id];
+    localStorage.setItem(
+      s.id === "default" ? "fav" : "fav." + s.id,
+      JSON.stringify(next),
+    );
+    star(next);
+  }
   const pair = s.status === "Pair TV";
   return (
     <main onContextMenu={(e) => e.preventDefault()}>
       <header>
-        <img src="./192.png" width="42" />
+        <button
+          className="quick"
+          aria-label="Shortcuts"
+          disabled={!live}
+          onClick={() => open("Shortcuts")}
+        >
+          <img src="./192.png" alt="" width="42" />
+          <Zap className="shortcut-mark" size={17} fill="currentColor" />
+        </button>
         <button
           aria-label="Choose TV"
+          aria-describedby="tv-title tv-state"
+          aria-haspopup="dialog"
           className="tvname"
           onClick={() => open("Televisions")}
         >
-          <strong>
+          <strong id="tv-title">
             {s.devices?.find((d: any) => d.id === s.id)?.name || "Choose TV"}{" "}
             <ChevronDown size={16} />
           </strong>
-          <small className={live ? "on" : ""}>
-            {live
-              ? [
-                  input?.title || active?.title || s.app || "Connected",
-                  input?.id,
-                ]
-                  .filter(Boolean)
-                  .join(" · ")
-              : s.status || "Connecting"}
+          <small id="tv-state" aria-live="polite" className={live ? "on" : ""}>
+            {live && dark ? (
+              "Screen off"
+            ) : live && s.sleepAt ? (
+              <SleepTime at={s.sleepAt} />
+            ) : live ? (
+              [input?.title || active?.title || s.app || "Connected", input?.id]
+                .filter(Boolean)
+                .join(" · ")
+            ) : (
+              s.status || "Connecting"
+            )}
           </small>
         </button>
+        {live && dark && (
+          <button className="restore" onClick={() => send("screenOn")}>
+            Screen on
+          </button>
+        )}
         {pair ? (
           <Key cmd="pair" label="Pair TV">
             Pair TV
@@ -356,6 +499,9 @@ function App() {
         )}
         {show("Settings", <Settings />)}
       </section>
+      {live && shortcuts.some(Boolean) && (
+        <section className="pins">{shortcuts}</section>
+      )}
       <div className="switch">
         {["D-pad", "Touchpad", "Motion"].map((n, i) => (
           <button
@@ -423,7 +569,14 @@ function App() {
           <Key cmd="up" label="Volume up" disabled={!live} repeat>
             <Plus />
           </Key>
-          <b>{s.volume ?? "VOL"}</b>
+          <button
+            className="level"
+            aria-label="Volume"
+            disabled={!live}
+            onClick={() => open("Volume")}
+          >
+            {s.limit ? s.volume : s.output === "external_arc" ? "ARC" : "VOL"}
+          </button>
           <Key cmd="down" label="Volume down" disabled={!live} repeat>
             <Minus />
           </Key>
@@ -437,6 +590,7 @@ function App() {
             <>
               <Play size={17} />
               <Pause size={17} />
+              <ChevronUp className="more" size={13} />
             </>,
           )}
           {show("Keypad", <Hash />, ptr)}
@@ -453,14 +607,27 @@ function App() {
       </footer>
       <dialog
         ref={dialog}
-        onCancel={() => open("")}
+        aria-label={title}
+        onCancel={(event) => {
+          event.preventDefault();
+          open(parentSheet);
+        }}
         onClick={(e) => {
           if (e.target === dialog.current) open("");
         }}
       >
         <div className="sheet">
           <header>
-            <strong>{sheet}</strong>
+            {parentSheet && (
+              <button
+                className="back"
+                aria-label="Back"
+                onClick={() => open(parentSheet)}
+              >
+                <ChevronLeft />
+              </button>
+            )}
+            <strong>{title}</strong>
             <button aria-label="Dismiss" onClick={() => open("")}>
               <X />
             </button>
@@ -475,87 +642,273 @@ function App() {
           )}
           {live && (
             <>
-              {sheet === "Power" && (
-                <button
-                  className="power"
-                  onClick={() => {
-                    send("off");
-                    open("");
-                  }}
-                >
-                  Turn off TV
-                </button>
-              )}
-              {sheet === "Settings" && (
+              {(sheet === "Shortcuts" || sheet === "Customize shortcuts") && (
                 <>
-                  <Key cmd="settings">
-                    <Settings />
-                    All settings
-                  </Key>
-                  {nav(
-                    "MENU",
-                    <>
-                      <SlidersHorizontal />
-                      Quick settings
-                    </>,
+                  {shortcuts.some(Boolean) && (
+                    <section className="pins">{shortcuts}</section>
                   )}
-                  <button
-                    onClick={() => {
-                      if (
-                        window.confirm(
-                          "Open the TV’s IN-START service menu?\n\nIf prompted, enter PIN 0413 on the TV.\n\nChanging service settings can damage your TV.",
-                        )
-                      ) {
-                        send("serviceMenu");
+                  <Slots
+                    apps={apps}
+                    inputs={inputs}
+                    pins={pins}
+                    onEdit={(n) => {
+                      chooseSlot(n);
+                      origin(sheet);
+                      open("Pick shortcut");
+                    }}
+                  />
+                </>
+              )}
+              {["Apps", "Inputs", "Pick shortcut"].includes(sheet) && (
+                <>
+                  {sheet === "Pick shortcut" && pins[slot] && (
+                    <button
+                      className="remove"
+                      onClick={() => {
+                        assign(slot, "");
+                        open(shortcutOrigin);
+                      }}
+                    >
+                      Clear shortcut
+                    </button>
+                  )}
+                  <Library
+                    key={sheet}
+                    apps={sheet === "Inputs" ? [] : apps}
+                    inputs={sheet === "Apps" ? [] : inputs}
+                    current={s.app}
+                    pins={pins}
+                    slot={sheet === "Pick shortcut" ? slot : undefined}
+                    favorites={fav}
+                    onFavorite={favorite}
+                    onChoose={(cmd, id) => {
+                      if (sheet === "Pick shortcut") {
+                        assign(slot, cmd + ":" + id);
+                        open(shortcutOrigin);
+                      } else {
+                        send(cmd, id);
                         open("");
                       }
                     }}
+                  />
+                  {sheet === "Apps" && active && s.close && (
+                    <button
+                      className="remove"
+                      onClick={() => send("close", s.app)}
+                    >
+                      <X size={18} />
+                      Close {active.title}
+                    </button>
+                  )}
+                </>
+              )}
+              {sheet === "Volume" && (
+                <>
+                  <div className="tvinfo">{output}</div>
+                  {s.limit > 0 && s.volume != null ? (
+                    <VolumeSlider volume={s.volume} limit={s.limit} />
+                  ) : (
+                    <div className="detail">
+                      Use + and −. The TV may not report the speaker volume.
+                    </div>
+                  )}
+                  <section>
+                    <Key cmd="down" label="Quieter" repeat>
+                      <Minus />
+                    </Key>
+                    <Key cmd="mute">{s.mute ? "Unmute" : "Mute"}</Key>
+                    <Key cmd="up" label="Louder" repeat>
+                      <Plus />
+                    </Key>
+                  </section>
+                </>
+              )}
+              {sheet === "Sleep timer" && (
+                <>
+                  {s.sleepAt > 0 && (
+                    <div className="preferences countdown">
+                      <strong>
+                        <Timer size={20} />
+                        <SleepTime at={s.sleepAt} />
+                      </strong>
+                      {s.sleepAt - Date.now() <= 165 * 60000 && (
+                        <button onClick={() => send("extendSleep")}>
+                          Add 15 minutes
+                        </button>
+                      )}
+                      <button onClick={() => send("sleep", 0)}>
+                        Cancel timer
+                      </button>
+                    </div>
+                  )}
+                  <div className="tvinfo">Turn off this TV after</div>
+                  <div className="numbers durations">
+                    {[15, 30, 45, 60, 90, 120].map((n) => (
+                      <button
+                        key={n}
+                        aria-pressed={s.sleepMinutes === n}
+                        onClick={() => {
+                          send("sleep", n);
+                          open("");
+                        }}
+                      >
+                        {n} min
+                      </button>
+                    ))}
+                  </div>
+                  <form
+                    className="adjust custom-time"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      send(
+                        "sleep",
+                        Number(new FormData(e.currentTarget).get("minutes")),
+                      );
+                      open("");
+                    }}
                   >
-                    <Wrench />
-                    Open service menu
+                    <input
+                      aria-label="Minutes"
+                      name="minutes"
+                      placeholder="1–180 minutes"
+                      type="number"
+                      min="1"
+                      max="180"
+                      required
+                    />
+                    <button className="save">Set timer</button>
+                  </form>
+                </>
+              )}
+              {sheet === "Power" && (
+                <>
+                  <div className="preferences">
+                    <button
+                      onClick={() => {
+                        send(dark ? "screenOn" : "screenOff");
+                        open("");
+                      }}
+                    >
+                      {dark ? <Monitor /> : <MonitorOff />}
+                      {dark ? "Turn on screen" : "Turn off screen only"}
+                    </button>
+                    <button onClick={() => open("Sleep timer")}>
+                      <Timer />
+                      {s.sleepAt ? <SleepTime at={s.sleepAt} /> : "Sleep timer"}
+                      <ChevronRight />
+                    </button>
+                  </div>
+                  <button
+                    className="power"
+                    onClick={() => {
+                      send("off");
+                      open("");
+                    }}
+                  >
+                    <Power size={20} />
+                    Turn off TV
                   </button>
-                  <label>
-                    Touch sensitivity · {gain}×
-                    <input
-                      type="range"
-                      min="0.5"
-                      max="5"
-                      step="0.5"
-                      value={gain}
-                      onChange={(e) => {
-                        localStorage.gain = e.target.value;
-                        speed(+e.target.value);
+                </>
+              )}
+              {sheet === "Settings" && (
+                <div className="preferences">
+                  <button onClick={() => open("TV settings")}>
+                    <Tv />
+                    TV settings
+                    <ChevronRight />
+                  </button>
+                  <button onClick={() => open("ToadRemote settings")}>
+                    <Smartphone />
+                    ToadRemote settings
+                    <ChevronRight />
+                  </button>
+                </div>
+              )}
+              {sheet === "TV settings" && (
+                <>
+                  <div className="tvinfo">
+                    {s.model || "LG TV"} · {output}
+                  </div>
+                  <div className="preferences">
+                    <Key cmd="settings" label="All settings">
+                      <Settings />
+                      All settings
+                    </Key>
+                    <Key cmd="MENU" label="Quick settings" disabled={!ptr}>
+                      <SlidersHorizontal />
+                      Quick settings
+                    </Key>
+                    <button
+                      onClick={() => {
+                        if (
+                          window.confirm(
+                            "Open the TV’s IN-START service menu?\n\nIf prompted, enter PIN 0413 on the TV.\n\nChanging service settings can damage your TV.",
+                          )
+                        ) {
+                          send("serviceMenu");
+                          open("");
+                        }
                       }}
-                    />
-                  </label>
-                  <label>
-                    Motion sensitivity · {motionGain}
-                    <input
-                      type="range"
-                      min="6"
-                      max="64"
-                      step="2"
-                      value={motionGain}
-                      onChange={(e) => {
-                        localStorage.motionGain = e.target.value;
-                        setMotionGain(+e.target.value);
-                      }}
-                    />
-                  </label>
-                  <label>
-                    Motion smoothing · {smooth} ms
-                    <input
-                      type="range"
-                      min="0"
-                      max="80"
-                      step="4"
-                      value={smooth}
-                      onChange={(e) => {
-                        localStorage.motionSmooth = e.target.value;
-                        setSmooth(+e.target.value);
-                      }}
-                    />
-                  </label>
+                    >
+                      <Wrench />
+                      Open service menu
+                    </button>
+                  </div>
+                </>
+              )}
+              {sheet === "ToadRemote settings" && (
+                <>
+                  <div className="preferences">
+                    <button onClick={() => open("Customize shortcuts")}>
+                      <Grid2X2 />
+                      Customize shortcuts
+                      <ChevronRight />
+                    </button>
+                  </div>
+                  <div className="tuning">
+                    <label>
+                      Touch sensitivity <b>{gain}×</b>
+                      <input
+                        type="range"
+                        min="0.5"
+                        max="5"
+                        step="0.5"
+                        value={gain}
+                        onChange={(e) => {
+                          localStorage.gain = e.target.value;
+                          speed(+e.target.value);
+                        }}
+                      />
+                    </label>
+                    <label>
+                      Motion sensitivity <b>{motionGain}</b>
+                      <input
+                        type="range"
+                        min="6"
+                        max="64"
+                        step="2"
+                        value={motionGain}
+                        onChange={(e) => {
+                          localStorage.motionGain = e.target.value;
+                          setMotionGain(+e.target.value);
+                        }}
+                      />
+                    </label>
+                    <label>
+                      Motion smoothing <b>{smooth} ms</b>
+                      <input
+                        type="range"
+                        min="0"
+                        max="80"
+                        step="4"
+                        value={smooth}
+                        onChange={(e) => {
+                          localStorage.motionSmooth = e.target.value;
+                          setSmooth(+e.target.value);
+                        }}
+                      />
+                    </label>
+                  </div>
                 </>
               )}
               {sheet === "Playback" && (
@@ -572,7 +925,7 @@ function App() {
                   <Key cmd="stop">
                     <Square />
                   </Key>
-                  <Key cmd="fastForward">
+                  <Key cmd="fastForward" label="Fast forward">
                     <FastForward />
                   </Key>
                 </section>
@@ -606,6 +959,7 @@ function App() {
               )}
               {sheet === "Keyboard" && (
                 <form
+                  className="keyboard-form"
                   onSubmit={(e) => {
                     e.preventDefault();
                     if (value) {
@@ -615,6 +969,7 @@ function App() {
                   }}
                 >
                   <input
+                    aria-label="Type or paste"
                     autoFocus
                     maxLength={2048}
                     placeholder="Type or paste"
@@ -631,7 +986,7 @@ function App() {
                     >
                       <Delete />
                     </button>
-                    <button aria-label="Send">
+                    <button className="save" aria-label="Send">
                       <Send />
                     </button>
                     <button
@@ -643,73 +998,6 @@ function App() {
                     </button>
                   </section>
                 </form>
-              )}
-              {sheet === "Inputs" &&
-                inputs.map((i) => (
-                  <button
-                    key={i.id}
-                    onClick={() => {
-                      send("input", i.id);
-                      open("");
-                    }}
-                  >
-                    {i.title} · {i.id}
-                  </button>
-                ))}
-              {sheet === "Apps" && (
-                <>
-                  {active && s.close && (
-                    <button onClick={() => send("close", s.app)}>
-                      Close {active.title}
-                    </button>
-                  )}
-                  {[...apps]
-                    .sort((a, b) => +fav.includes(b.id) - +fav.includes(a.id))
-                    .map((a) => (
-                      <section key={a.id}>
-                        <button
-                          onClick={() => {
-                            send("launch", a.id);
-                            open("");
-                          }}
-                        >
-                          {
-                            <span>
-                              {a.title[0]}
-                              {a.icon && (
-                                <img
-                                  loading="lazy"
-                                  width="30"
-                                  src={a.icon}
-                                  onError={(e) =>
-                                    (e.currentTarget.hidden = true)
-                                  }
-                                />
-                              )}
-                            </span>
-                          }
-                          {a.title}
-                        </button>
-                        <button
-                          aria-label={"Favorite " + a.title}
-                          onClick={() => {
-                            const f = fav.includes(a.id)
-                              ? fav.filter((i) => i !== a.id)
-                              : [...fav, a.id];
-                            localStorage.setItem(
-                              s.id === "default" ? "fav" : "fav." + s.id,
-                              JSON.stringify(f),
-                            );
-                            star(f);
-                          }}
-                        >
-                          <Star
-                            fill={fav.includes(a.id) ? "#a5ffcd" : "none"}
-                          />
-                        </button>
-                      </section>
-                    ))}
-                </>
               )}
             </>
           )}

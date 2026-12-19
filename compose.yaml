@@ -12,7 +12,6 @@ services:
     environment:
       TV_IP: ${TV_IP:?Set TV_IP in .env}
       TV_MAC: "${TV_MAC:?Set TV_MAC in .env}"
-      BROADCAST: ${BROADCAST:?Set BROADCAST in .env}
       ORIGIN: https://${TV_HOSTNAME:?Set TV_HOSTNAME in .env}
     healthcheck:
       test: ["CMD","wget","-qO-","http://127.0.0.1:8080/healthz"]
@@ -32,6 +31,8 @@ services:
     build: .
     command: ["node", "discovery.mjs"]
     network_mode: host
+    environment:
+      BROADCAST: ${BROADCAST:?Set BROADCAST in .env}
     restart: unless-stopped
     read_only: true
     cap_drop: [ALL]

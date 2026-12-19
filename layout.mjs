@@ -74,7 +74,10 @@ try {
   }
   await page.getByLabel("Apps", { exact: true }).tap();
   await page.setViewportSize({ width: 385, height: 571 });
-  await page.getByText("Music", { exact: false }).first().tap();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Music", exact: true })
+    .tap();
   await page.locator("small").getByText("Music").waitFor({ timeout: 2000 });
 } finally {
   await browser.close();

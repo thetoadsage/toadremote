@@ -1,3 +1,11 @@
+:root {
+  --sheet: #121215;
+  --group: #1e2023;
+  --line: #35373b;
+  --mint: #a5ffcd;
+  --secondary: #b7bdbb;
+  --group-radius: 20px;
+}
 * {
   box-sizing: border-box;
   -webkit-tap-highlight-color: transparent;
@@ -88,7 +96,7 @@ footer > div,
 }
 button {
   cursor: pointer;
-  font: 500 16px inherit;
+  font: inherit;
   font-family: inherit;
   font-size: 16px;
   min-width: 46px;
@@ -250,7 +258,7 @@ dialog {
     100% - env(safe-area-inset-left) - env(safe-area-inset-right)
   );
   border-radius: 32px 32px 0 0;
-  background: #121215;
+  background: var(--sheet);
   max-height: 85dvh;
 }
 dialog::backdrop {
@@ -258,18 +266,19 @@ dialog::backdrop {
   backdrop-filter: blur(7px);
 }
 .sheet {
-  padding: 20px 20px max(30px, env(safe-area-inset-bottom));
+  padding: 0 20px max(30px, env(safe-area-inset-bottom));
   display: grid;
   gap: 12px;
 }
 .sheet header {
   justify-content: space-between;
-  margin-bottom: 8px;
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--sheet);
+  padding: 16px 0 12px;
 }
-.sheet section button[aria-label^="Favorite"] {
-  flex: none;
-}
-.sheet span,
+.badge,
 i {
   width: 27px;
   height: 27px;
@@ -283,7 +292,7 @@ i {
   grid-template-columns: repeat(3, 1fr);
   gap: 8px;
 }
-.numbers button:last-child {
+.numbers:not(.durations) button:last-child {
   grid-column: 2;
 }
 input {
@@ -363,7 +372,7 @@ output {
 body {
   grid-template-columns: 100%;
 }
-.sheet span img {
+.badge img {
   position: absolute;
   border-radius: 8px;
 }
@@ -417,21 +426,6 @@ header .tvname {
   text-overflow: ellipsis;
   min-width: 0;
 }
-.tvrow button:first-child {
-  justify-content: flex-start;
-  padding: 12px 16px;
-  text-align: left;
-  height: 70px;
-}
-.tvrow div {
-  flex: 1;
-}
-.tvrow svg {
-  flex: none;
-}
-.tvrow button:last-child {
-  flex: none;
-}
 .tvform {
   display: grid;
   gap: 8px;
@@ -439,7 +433,7 @@ header .tvname {
 .tvform input {
   margin: 6px 0;
 }
-.tvform .save {
+.sheet .save {
   background: #d2f8e5;
   color: #11231c;
 }
@@ -447,4 +441,343 @@ header .tvname {
   text-align: center;
   padding: 16px;
   line-height: 1.45;
+}
+header .quick,
+footer .level {
+  background: none;
+  box-shadow: none;
+  padding: 0;
+}
+footer .level {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--mint);
+  flex: 0 0 44px;
+}
+.restore,
+.linked {
+  color: var(--mint);
+}
+.sheet em {
+  font-size: inherit;
+  font-style: normal;
+}
+.adjust {
+  display: grid;
+  gap: 12px;
+}
+.sheet {
+  grid-template-columns: minmax(0, 1fr);
+}
+.pins {
+  gap: 6px;
+  min-width: 0;
+}
+.pins button {
+  min-width: 0;
+  font-size: 13px;
+  height: 44px;
+  background: #1a2c25;
+  color: #bbf2d7;
+}
+.pins button div {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+main > .pins {
+  display: none;
+}
+@media (min-height: 761px), (orientation: portrait) and (min-height: 701px) {
+  main:has(> .pins) {
+    grid-template-rows: auto auto 44px 50px 1fr auto clamp(145px, 22dvh, 198px);
+  }
+  main > .pins {
+    display: flex;
+  }
+}
+.sheet header:has(.back) strong {
+  flex: 1;
+  text-align: center;
+  font-size: clamp(16px, 4.6vw, 19px);
+}
+.sheet .back {
+  padding: 0;
+}
+.preferences,
+.tuning {
+  background: var(--group);
+  border-radius: var(--group-radius);
+  padding: 0 16px;
+}
+.preferences button {
+  font: inherit;
+  background: none;
+  box-shadow: none;
+  width: 100%;
+  justify-content: flex-start;
+  min-height: 56px;
+  height: auto;
+  gap: 13px;
+  padding: 0;
+  border-radius: 0;
+  text-align: left;
+}
+.preferences > button + button,
+.preferences > section + section,
+.tuning label + label {
+  border-top: 1px solid var(--line);
+}
+.preferences svg {
+  color: var(--mint);
+  width: 21px;
+  flex: none;
+}
+.preferences svg + svg,
+.preferences .next,
+.preferences .selected {
+  margin-left: auto;
+  color: #a6aea9;
+  width: 18px;
+}
+.preferences button:has(.lucide-wrench) svg {
+  color: #ffc087;
+}
+.tvinfo {
+  font-size: 14px;
+  color: var(--secondary);
+  margin: -4px 4px 4px;
+  overflow-wrap: anywhere;
+}
+.tuning label {
+  display: block;
+  padding: 16px 0 0;
+}
+.tuning b {
+  float: right;
+  color: var(--mint);
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+  letter-spacing: 0;
+  font-size: 15px;
+}
+.tuning input {
+  display: block;
+  height: 46px;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--mint);
+}
+button:focus-visible,
+input:focus-visible {
+  outline: 2px solid var(--mint);
+  outline-offset: -2px;
+}
+.sheet header button {
+  width: 46px;
+  padding: 0;
+}
+.sheet button {
+  font-family: inherit;
+  font-size: 16px;
+}
+.sheet button {
+  overflow-wrap: anywhere;
+}
+.sheet .pins button {
+  font-size: 13px;
+}
+dialog {
+  scroll-padding-top: 84px;
+}
+.quick,
+aside button[aria-label="Playback"] {
+  position: relative;
+}
+.shortcut-mark {
+  position: absolute;
+  bottom: 1px;
+  right: 0;
+  border-radius: 50%;
+  padding: 2px;
+  background: var(--mint);
+  color: #102e21;
+  box-shadow: 0 0 0 2px black;
+}
+.more {
+  position: absolute;
+  right: 6px;
+  top: 6px;
+  color: var(--secondary);
+}
+.padguide {
+  text-align: center;
+  pointer-events: none;
+  line-height: 1.5;
+  font-size: 14px;
+  color: var(--secondary);
+}
+.padguide svg {
+  color: #93979e;
+}
+.padguide div {
+  margin-top: 8px;
+}
+.sheet h3 {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--secondary);
+  margin: 4px 4px 8px;
+}
+.collection {
+  min-width: 0;
+}
+.preferences section {
+  gap: 0;
+}
+.preferences button {
+  padding-block: 8px;
+  overflow-wrap: anywhere;
+}
+.preferences button:active {
+  transform: none;
+  background: #ffffff0a;
+}
+.preferences .trailing {
+  flex: 0 0 44px;
+  width: 44px;
+  min-width: 44px;
+  min-height: 48px;
+  margin-right: -8px;
+  justify-content: center;
+}
+.preferences .trailing svg {
+  color: var(--secondary);
+  width: 20px;
+}
+.preferences .selected,
+.preferences .trailing[aria-pressed="true"] svg,
+.preferences [aria-current="true"] .lucide-check {
+  color: var(--mint);
+}
+.preferences .tvrow button:first-child {
+  min-height: 70px;
+}
+.preferences .tvrow small,
+.detail {
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--secondary);
+  margin-top: 2px;
+}
+.preferences .tvrow small {
+  white-space: normal;
+}
+.preferences .badge {
+  flex: none;
+  color: var(--mint);
+  background: #2c413a;
+  height: 30px;
+  width: 30px;
+  font-size: 14px;
+  position: relative;
+  overflow: hidden;
+}
+.badge img {
+  height: 30px;
+  object-fit: cover;
+}
+.sheet .remove {
+  color: #ffabaa;
+  background: #302125;
+  border-radius: 18px;
+  box-shadow: none;
+  height: auto;
+  min-height: 48px;
+  padding: 10px 16px;
+}
+.remove svg {
+  flex: none;
+}
+.filter {
+  display: flex;
+  align-items: center;
+  background: var(--group);
+  border-radius: 16px;
+  padding: 0 14px;
+  gap: 10px;
+  color: var(--secondary);
+}
+.filter input {
+  min-width: 0;
+  appearance: none;
+  background: none;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  height: 48px;
+  color: white;
+}
+.filter:focus-within {
+  outline: 2px solid var(--mint);
+}
+.filter input:focus {
+  outline: none;
+}
+.sheet input:not([type="range"], [type="search"]) {
+  background: var(--group);
+  color: white;
+}
+.sheet input::placeholder {
+  color: var(--secondary);
+}
+.sheet .save:disabled {
+  background: #27282c;
+  color: #acafb7;
+  opacity: 1;
+}
+.sheet .save:not(:disabled) {
+  background: var(--mint);
+}
+.countdown strong {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--mint);
+  padding: 16px 0;
+  font-size: 17px;
+  border-bottom: 1px solid var(--line);
+}
+.custom-time {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+}
+.custom-time input {
+  margin: 0;
+  min-width: 0;
+  padding: 14px 10px;
+}
+.custom-time button {
+  padding: 0 16px;
+}
+.sheet .numbers button {
+  min-height: 46px;
+  font-size: 17px;
+  font-variant-numeric: tabular-nums;
+}
+.sheet .durations button {
+  font-size: 15px;
+  white-space: nowrap;
+}
+.sheet output {
+  z-index: 3;
+}
+
+.keyboard-form input {
+  margin: 0 0 12px;
+}
+
+.durations button[aria-pressed="true"] {
+  background: var(--mint);
+  color: #11231c;
 }

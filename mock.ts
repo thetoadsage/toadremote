@@ -14,6 +14,7 @@ for (const port of [39001, 39002]) {
   );
   server?.listen(port, "127.0.0.1");
   let readyAt = 0;
+  let power = "Active";
   let volume = port === 39001 ? 24 : 46,
     mute = false,
     appId = "cinema";
@@ -27,7 +28,17 @@ for (const port of [39001, 39002]) {
     const send = (id: string, payload: any, type = "response") =>
       s.send(JSON.stringify({ id, payload, type }));
     const update = () => {
-      if (ids.getVolume) send(ids.getVolume, { volume, muted: mute });
+      if (ids.getPowerState) send(ids.getPowerState, { state: power });
+      if (ids.getVolume)
+        send(ids.getVolume, {
+          volumeStatus: {
+            volume,
+            muted: mute,
+            maxVolume: 100,
+            adjustVolume: true,
+            soundOutput: port === 39001 ? "tv_speaker" : "external_arc",
+          },
+        });
       if (ids.getForegroundAppInfo) send(ids.getForegroundAppInfo, { appId });
     };
     s.on("message", (raw) => {
@@ -49,12 +60,30 @@ for (const port of [39001, 39002]) {
             "Browser",
             "Live TV",
             "Games",
+            "A very long application name for testing narrow screens",
           ].map((title) => ({ title, id: title.toLowerCase() })),
         });
       if (op === "getExternalInputList")
         return send(id, {
-          devices: [{ id: "HDMI_1", label: "Apple TV", appId: "apple" }],
+          devices: [
+            {
+              id: "HDMI_1",
+              label: "Apple TV",
+              connected: true,
+              appId: "apple",
+            },
+            {
+              id: "HDMI_2",
+              label: "Living room console and media center",
+              connected: false,
+              appId: "console",
+            },
+          ],
         });
+      if (op === "getSystemInfo") return send(id, { modelName: "Mock OLED" });
+      if (op === "turnOffScreen") power = "Screen Off";
+      if (op === "turnOnScreen") power = "Active";
+      if (op === "setVolume") volume = payload.volume;
       if (op === "volumeUp") volume = Math.min(100, volume + 1);
       if (op === "volumeDown") volume = Math.max(0, volume - 1);
       if (op === "setMute") mute = payload.mute;

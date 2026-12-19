@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { isIPv4 } from "node:net";
+import { createConnection, isIPv4 } from "node:net";
 import http from "node:http";
 import fs from "node:fs";
 import udp from "node:dgram";
@@ -158,12 +158,17 @@ function session(device: Device) {
     seq = 0,
     retry = 1000,
     offUntil = 0;
-  type Item = { id: string; title: string; icon?: string };
+  type Item = { id: string; title: string; connected?: boolean; icon?: string };
   const state = {
     pairingError: "",
     status: key ? "Connecting" : "Pair TV",
     volume: null as number | null,
     mute: false,
+    output: "",
+    limit: 0,
+    sleepAt: 0,
+    sleepMinutes: 0,
+    model: "",
     app: "",
     apps: [] as Item[],
     inputs: [] as Item[],
@@ -209,6 +214,34 @@ function session(device: Device) {
       }
     }, 8000).unref();
   }
+  const timerFile = file + ".sleep";
+  let sleepTimer: NodeJS.Timeout | undefined;
+  let offlineTimer: NodeJS.Timeout | undefined;
+  function schedule(at: number, minutes = 0) {
+    if (at) {
+      fs.writeFileSync(timerFile + ".tmp", String(at), { mode: 0o600 });
+      fs.renameSync(timerFile + ".tmp", timerFile);
+    } else if (state.sleepAt) fs.rmSync(timerFile, { force: true });
+    clearTimeout(sleepTimer);
+    clearTimeout(offlineTimer);
+    offlineTimer = undefined;
+    state.sleepAt = at;
+    state.sleepMinutes = minutes;
+    if (at)
+      sleepTimer = setTimeout(() => {
+        schedule(0);
+        if (state.status !== "Connected" || disposed) return;
+        offUntil = Date.now() + 120000;
+        request(
+          "system/turnOff",
+          {},
+          () => {},
+          false,
+          () => console.warn("Sleep timer declined", device.id),
+        );
+      }, at - Date.now());
+    publish();
+  }
   const ime = "com.webos.service.ime/";
   function iconPath(icon: unknown) {
     if (typeof icon !== "string" || !URL.canParse(icon)) return;
@@ -231,12 +264,26 @@ function session(device: Device) {
     retry = 1000;
     offUntil = 0;
     state.close = state.ime = true;
+    clearTimeout(offlineTimer);
+    offlineTimer = undefined;
+    request(
+      "system/getSystemInfo",
+      {},
+      (p) => (state.model = String(p.modelName || "").split(".")[0]),
+    );
     request(
       "audio/getVolume",
       {},
       (p) => {
         const v = p.volumeStatus || p;
         state.volume = v.volume;
+        state.output = String(v.soundOutput || "");
+        state.limit =
+          state.output === "tv_speaker" &&
+          v.adjustVolume !== false &&
+          Number.isInteger(v.maxVolume)
+            ? Math.min(100, v.maxVolume)
+            : 0;
         state.mute = !!(v.muteStatus ?? v.muted ?? v.mute ?? state.mute);
       },
       true,
@@ -278,6 +325,7 @@ function session(device: Device) {
         (state.inputs = (p.devices || []).map((a: any) => ({
           id: a.id,
           title: a.label || a.id,
+          connected: typeof a.connected === "boolean" ? a.connected : undefined,
           app: a.appId,
         }))),
       true,
@@ -291,7 +339,14 @@ function session(device: Device) {
     request(
       "com.webos.service.tvpower/power/getPowerState",
       {},
-      (p) => (state.power = p.state),
+      (p) => {
+        state.power = p.state;
+        if (
+          state.sleepAt &&
+          ["Power Off", "Suspend", "Active Standby"].includes(p.state)
+        )
+          schedule(0);
+      },
       true,
     );
     request("com.webos.service.networkinput/getPointerInputSocket", {}, (p) => {
@@ -389,9 +444,9 @@ function session(device: Device) {
               manifestVersion: 1,
               appVersion: "1.0",
               permissions:
-                "LAUNCH CLOSE CONTROL_AUDIO CONTROL_INPUT_MEDIA_PLAYBACK CONTROL_INPUT_TV CONTROL_POWER READ_APP_STATUS READ_INPUT_DEVICE_LIST READ_RUNNING_APPS READ_POWER_STATE CONTROL_INPUT_TEXT CONTROL_MOUSE_AND_KEYBOARD READ_INSTALLED_APPS READ_CURRENT_CHANNEL".split(
-                  " ",
-                ),
+                "LAUNCH CLOSE CONTROL_AUDIO CONTROL_INPUT_MEDIA_PLAYBACK CONTROL_INPUT_TV CONTROL_POWER READ_APP_STATUS READ_INPUT_DEVICE_LIST READ_RUNNING_APPS READ_POWER_STATE CONTROL_INPUT_TEXT CONTROL_MOUSE_AND_KEYBOARD READ_INSTALLED_APPS READ_CURRENT_CHANNEL"
+                  .split(" ")
+                  .concat(key ? [] : ["CONTROL_TV_SCREEN"]),
             },
           },
         }),
@@ -425,8 +480,12 @@ function session(device: Device) {
       pointer?.terminate();
       pointer = undefined;
       pending.clear();
+      if (state.sleepAt && !offlineTimer)
+        offlineTimer = setTimeout(() => schedule(0), 60000);
       Object.assign(state, {
         volume: null,
+        limit: 0,
+        output: "",
         pointer: false,
         focus: false,
         power: "",
@@ -528,13 +587,17 @@ function session(device: Device) {
       packet = Buffer.concat([Buffer.alloc(6, 255), ...Array(16).fill(mac)]);
     const sock = udp.createSocket("udp4");
     sock.on("error", () => sock.close());
-    sock.bind(() => {
-      sock.setBroadcast(true);
-      sock.send(packet, 9, host);
-      sock.send(packet, 9, env.BROADCAST || "255.255.255.255", () =>
-        sock.close(),
-      );
-    });
+    sock.send(packet, 9, host, () => sock.close());
+    // A bridge-network broadcast may never reach the physical LAN.
+    const relay = createConnection("/discovery/results/wake.sock");
+    relay.setTimeout(3000, () => relay.destroy(new Error("timeout")));
+    relay.on("error", (err) =>
+      console.warn("Wake relay unavailable", err.message),
+    );
+    relay.on("data", (result) =>
+      console.info("Wake", device.id, result.toString()),
+    );
+    relay.end(mac);
     if (key) connect();
   }
   function command(c: WS, cmd: string, x: any, y: any) {
@@ -544,7 +607,16 @@ function session(device: Device) {
       ["Standby likely", "Off or offline"].includes(state.status)
     )
       return wake();
+    if (cmd === "sleep" && x === 0) return schedule(0);
     if (state.status !== "Connected") return;
+    if (
+      cmd === "extendSleep" &&
+      state.sleepAt > Date.now() &&
+      state.sleepAt - Date.now() <= 165 * 60000
+    )
+      return schedule(state.sleepAt + 15 * 60000);
+    if (cmd === "sleep" && Number.isInteger(x) && x >= 1 && x <= 180)
+      return schedule(Date.now() + x * 60000, x);
     const fail = () => {
       if (c.readyState === 1)
         c.send(JSON.stringify({ error: "TV declined " + cmd }));
@@ -554,8 +626,40 @@ function session(device: Device) {
     };
     const run = (uri: string, data = {}) =>
       request(uri, data, () => {}, false, fail);
+    if (
+      cmd === "volume" &&
+      state.limit > 0 &&
+      Number.isInteger(x) &&
+      x >= 0 &&
+      x <= state.limit
+    )
+      return run("audio/setVolume", { volume: x });
+    if (cmd === "screenOff" || cmd === "screenOn") {
+      const off = cmd === "screenOff";
+      return request(
+        "com.webos.service.tvpower/power/" +
+          (off ? "turnOffScreen" : "turnOnScreen"),
+        {},
+        () => {
+          state.power = off ? "Screen Off" : "Active";
+        },
+        false,
+        () => {
+          if (c.readyState === 1)
+            c.send(
+              JSON.stringify({
+                error:
+                  "TV declined screen control. Try a navigation key to restore the picture.",
+              }),
+            );
+        },
+      );
+    }
     if (Object.hasOwn(actions, cmd)) {
-      if (cmd === "off") offUntil = Date.now() + 120000;
+      if (cmd === "off") {
+        schedule(0);
+        offUntil = Date.now() + 120000;
+      }
       return run(actions[cmd], cmd === "delete" ? { count: 1 } : {});
     }
     if (cmd === "serviceMenu")
@@ -599,10 +703,16 @@ function session(device: Device) {
     icons,
     command,
     start() {
+      if (fs.existsSync(timerFile)) {
+        const at = Number(fs.readFileSync(timerFile, "utf8"));
+        if (at > Date.now() && at <= Date.now() + 180 * 60000) schedule(at);
+        else fs.rmSync(timerFile, { force: true });
+      }
       if (key || (mock && device.id === "default")) connect();
     },
     stop() {
       disposed = true;
+      schedule(0);
       clearTimeout(reconnectTimer);
       tv?.terminate();
       pointer?.terminate();

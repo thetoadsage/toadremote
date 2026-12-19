@@ -46,6 +46,8 @@ Keep TVs on the same IPv4 `/24` subnet. See the [multi-TV guide](docs/guide.md#m
 - **Touchpad** — Swipe to move, tap to click, and scroll with two fingers.
 - **Motion** — Allow motion access and turn your wrist to aim. Tap to click, hold to pause tracking, or swipe to scroll.
 
+Tap the logo to pin apps and inputs for each TV. Tap the volume readout for audio controls. Open Power for screen-only shutoff and a sleep timer. See the [controls guide](docs/guide.md#operation) for compatibility and timer behavior.
+
 On iPhone, open Safari and choose **Share → Add to Home Screen**.
 
 Tested switching between LG OLED C1 and C5 TVs on an iPhone Duo. See the [guide](docs/guide.md) for Wake-on-LAN, troubleshooting, keyboard shortcuts, and development.

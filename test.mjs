@@ -22,6 +22,23 @@ async function wait(check) {
   throw Error("timeout");
 }
 await wait((s) => s.pointer && s.volume != null);
+await wait(
+  (s) => s.inputs[0]?.connected && s.model === "Mock OLED" && s.limit === 100,
+);
+a.send('["volume",101]');
+a.send('["volume",37]');
+await wait((s) => s.volume === 37);
+a.send('["screenOff"]');
+await wait((s) => s.power === "Screen Off" && s.status === "Connected");
+a.send('["screenOn"]');
+await wait((s) => s.power === "Active");
+a.send('["sleep",30]');
+await wait((s) => s.sleepAt > Date.now() + 29 * 60000);
+const deadline = a.state.sleepAt;
+a.send('["extendSleep"]');
+await wait((s) => s.sleepAt === deadline + 900000);
+a.send('["sleep",0]');
+await wait((s) => s.sleepAt === 0);
 const mute = a.state.mute,
   start = performance.now();
 a.send('["mute"]');
@@ -32,8 +49,10 @@ await wait((s) => s.app === "com.webos.app.factorywin");
 a.send('["launch","invalid"]');
 a.send('["input","HDMI_1"]');
 await wait((s) => s.app === "apple");
+a.send('["sleep",15]');
+await wait((s) => s.sleepAt > 0);
 a.send('["off"]');
-await wait((s) => s.status === "Standby likely");
+await wait((s) => s.status === "Standby likely" && !s.sleepAt);
 await wait((s) => s.pointer);
 console.log("Reconnected");
 a.send('["off"]');
