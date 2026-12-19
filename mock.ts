@@ -58,7 +58,16 @@ for (const port of [39001, 39002]) {
       if (op === "volumeUp") volume = Math.min(100, volume + 1);
       if (op === "volumeDown") volume = Math.max(0, volume - 1);
       if (op === "setMute") mute = payload.mute;
-      if (op === "launch") appId = payload.id;
+      if (op === "launch") {
+        if (
+          payload.id === "com.webos.app.factorywin" &&
+          (uri !== "ssap://system.launcher/launch" ||
+            payload.params?.id !== "executeFactory" ||
+            payload.params?.irKey !== "inStart")
+        )
+          return send(id, { returnValue: false });
+        appId = payload.id;
+      }
       if (op === "switchInput") appId = "apple";
       if (op === "close") appId = "";
       if (op === "turnOff") {

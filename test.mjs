@@ -27,6 +27,8 @@ const mute = a.state.mute,
 a.send('["mute"]');
 await wait((s) => s.mute !== mute);
 console.log("Mock two-client mute sync, ms", performance.now() - start);
+a.send('["serviceMenu"]');
+await wait((s) => s.app === "com.webos.app.factorywin");
 a.send('["launch","invalid"]');
 a.send('["input","HDMI_1"]');
 await wait((s) => s.app === "apple");

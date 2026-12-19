@@ -7,6 +7,7 @@ import {
   Grid2X2,
   Cable,
   Settings,
+  Wrench,
   ChevronUp,
   ChevronDown,
   ChevronLeft,
@@ -498,6 +499,21 @@ function App() {
                       Quick settings
                     </>,
                   )}
+                  <button
+                    onClick={() => {
+                      if (
+                        window.confirm(
+                          "Open the TV’s IN-START service menu?\n\nIf prompted, enter PIN 0413 on the TV.\n\nChanging service settings can damage your TV.",
+                        )
+                      ) {
+                        send("serviceMenu");
+                        open("");
+                      }
+                    }}
+                  >
+                    <Wrench />
+                    Open service menu
+                  </button>
                   <label>
                     Touch sensitivity · {gain}×
                     <input

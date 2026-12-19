@@ -558,6 +558,11 @@ function session(device: Device) {
       if (cmd === "off") offUntil = Date.now() + 120000;
       return run(actions[cmd], cmd === "delete" ? { count: 1 } : {});
     }
+    if (cmd === "serviceMenu")
+      return run("system.launcher/launch", {
+        id: "com.webos.app.factorywin",
+        params: { id: "executeFactory", irKey: "inStart" },
+      });
     if (cmd === "settings")
       return run("system.launcher/launch", { id: "com.palm.app.settings" });
     if (cmd === "mute") return run("audio/setMute", { mute: !state.mute });
