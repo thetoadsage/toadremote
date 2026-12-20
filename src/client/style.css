@@ -781,3 +781,29 @@ aside button[aria-label="Playback"] {
   background: var(--mint);
   color: #11231c;
 }
+.details {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  gap: 14px;
+  margin: 4px;
+  overflow-wrap: anywhere;
+  font-size: 15px;
+}
+.details dt {
+  color: var(--secondary);
+}
+.details dd {
+  text-align: right;
+  margin: 0;
+}
+.picture-settings {
+  display: block;
+}
+.picture-settings h3 {
+  margin: 0 4px 14px;
+  font-size: 16px;
+}
+.picture-settings .details {
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  font-variant-numeric: tabular-nums;
+}

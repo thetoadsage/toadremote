@@ -79,3 +79,9 @@ Tap the TV name to switch or add a TV. Nearby lists unsaved LG TVs that answer S
 Keep TVs on the same IPv4 /24 as the original TV and reserve their addresses in DHCP. Remove and add a TV again if its IP changes. Wake requires its active network adapter’s MAC address. Any authenticated remote user can manage the shared list of up to 16 TVs.
 
 Compose runs a separate Linux host-network discovery service. It sends an LG SSDP query every 30 seconds and writes IP and available MAC addresses to the discovery volume. Set BROADCAST on this service to your LAN broadcast address. The app passes only the selected MAC over a Unix socket in the discovery volume. It has no pairing volume or HTTP listener. Manual entry works without the service. Existing installations keep the first TV’s key at /data/key. Once edited, the saved list in /data/devices.json takes precedence over the initial TV settings. Preserve the pairing volume during upgrades.
+
+## TV information and quick settings
+
+Under Settings → TV settings, open TV information for the model, webOS release, firmware, power, active source, audio, picture values and HDMI connections. Reopen it to refresh firmware and picture readings. Each picture value is read separately because one unsupported setting can cause a TV to reject a whole group. The webOS release is separate from the firmware version, which some TVs withhold. Panel hours and uptime are not available through this view.
+
+Quick settings switches between TV speakers, HDMI ARC and optical output, toggles mute and controls the screen. Choose an output with a connected receiver to avoid losing sound. Adjust picture on TV opens the TV’s quick menu and returns you to the remote for navigation.

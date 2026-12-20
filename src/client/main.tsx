@@ -3,6 +3,7 @@ import { TVs } from "./TVs";
 import React, { useEffect, useState, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import {
+  Info,
   Power,
   Keyboard,
   Grid2X2,
@@ -343,10 +344,35 @@ function App() {
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
   }, [sheet, live, ptr]);
+  useEffect(() => {
+    if (live && (sheet === "TV information" || sheet === "Quick settings"))
+      send("details");
+  }, [live, sheet, s.id]);
   const apps: Item[] = s.apps || [],
     inputs: Item[] = s.inputs || [],
     input = inputs.find((i) => i.app && i.app === s.app),
     active = apps.find((i) => i.id === s.app);
+  const pictureDetails = (
+    <section aria-label="Picture settings" className="picture-settings">
+      <h3>Picture</h3>
+      {s.pictureRows?.length ? (
+        <dl className="details">
+          {s.pictureRows.map(
+            ({ label, value }: { label: string; value: string }) => (
+              <React.Fragment key={label}>
+                <dt>{label}</dt>
+                <dd>
+                  {label === "Energy saving" && value === "off" ? "Off" : value}
+                </dd>
+              </React.Fragment>
+            ),
+          )}
+        </dl>
+      ) : (
+        <div className="tvinfo">{s.picture || "Reading…"}</div>
+      )}
+    </section>
+  );
   const dark = s.power === "Screen Off";
   const output =
     (
@@ -385,8 +411,9 @@ function App() {
     localStorage.setItem("pins." + s.id, JSON.stringify(next));
     pin(next);
   }
-  const parentSheet =
-    sheet === "Pick shortcut"
+  const parentSheet = ["TV information", "Quick settings"].includes(sheet)
+    ? "TV settings"
+    : sheet === "Pick shortcut"
       ? shortcutOrigin
       : sheet === "Sleep timer"
         ? "Power"
@@ -828,6 +855,93 @@ function App() {
                   </button>
                 </div>
               )}
+              {sheet === "TV information" && (
+                <>
+                  <dl className="details">
+                    <dt>Model</dt>
+                    <dd>{s.model || "Unavailable"}</dd>
+                    {s.webOS && (
+                      <>
+                        <dt>webOS</dt>
+                        <dd>{s.webOS}</dd>
+                      </>
+                    )}
+                    <dt>Firmware</dt>
+                    <dd>{s.firmware}</dd>
+                    <dt>Power</dt>
+                    <dd>{s.power || s.status}</dd>
+                    <dt>Now showing</dt>
+                    <dd>
+                      {input?.title || active?.title || s.app || "Unavailable"}
+                    </dd>
+                    <dt>Sound output</dt>
+                    <dd>{output}</dd>
+                    {inputs.map((i) => (
+                      <React.Fragment key={i.id}>
+                        <dt>{i.title}</dt>
+                        <dd>
+                          {i.connected == null
+                            ? "Unknown"
+                            : i.connected
+                              ? "Connected"
+                              : "Disconnected"}
+                        </dd>
+                      </React.Fragment>
+                    ))}
+                  </dl>
+                  {pictureDetails}
+                  <p className="tvinfo">
+                    For panel hours, check TV Information on the TV where
+                    available.
+                  </p>
+                </>
+              )}
+              {sheet === "Quick settings" && (
+                <>
+                  {pictureDetails}
+                  <div className="preferences">
+                    <button
+                      disabled={!ptr}
+                      onClick={() => {
+                        send("MENU");
+                        open("");
+                      }}
+                    >
+                      <SlidersHorizontal />
+                      Adjust picture on TV
+                    </button>
+                    <Key
+                      cmd={dark ? "screenOn" : "screenOff"}
+                      label={dark ? "Screen on" : "Screen off"}
+                    >
+                      <Power />
+                      {dark ? "Screen on" : "Screen off"}
+                    </Key>
+                  </div>
+                  <div className="tvinfo">Sound output · {output}</div>
+                  <div className="preferences">
+                    {Object.entries({
+                      tv_speaker: "TV speakers",
+                      external_arc: "HDMI ARC",
+                      external_optical: "Optical",
+                    }).map(([id, name]) => (
+                      <button
+                        key={id}
+                        aria-pressed={s.output === id}
+                        onClick={() => send("soundOutput", id)}
+                      >
+                        <Volume2 />
+                        {name}
+                        {s.output === id && <span className="selected">✓</span>}
+                      </button>
+                    ))}
+                    <Key cmd="mute" label={s.mute ? "Unmute" : "Mute"}>
+                      <Volume2 />
+                      {s.mute ? "Unmute" : "Mute"}
+                    </Key>
+                  </div>
+                </>
+              )}
               {sheet === "TV settings" && (
                 <>
                   <div className="tvinfo">
@@ -838,10 +952,16 @@ function App() {
                       <Settings />
                       All settings
                     </Key>
-                    <Key cmd="MENU" label="Quick settings" disabled={!ptr}>
+                    <button onClick={() => open("Quick settings")}>
                       <SlidersHorizontal />
                       Quick settings
-                    </Key>
+                      <ChevronRight />
+                    </button>
+                    <button onClick={() => open("TV information")}>
+                      <Info />
+                      TV information
+                      <ChevronRight />
+                    </button>
                     <button
                       onClick={() => {
                         if (

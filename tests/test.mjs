@@ -25,6 +25,24 @@ await wait((s) => s.pointer && s.volume != null);
 await wait(
   (s) => s.inputs[0]?.connected && s.model === "Mock OLED" && s.limit === 100,
 );
+a.send('["details"]');
+await wait(
+  (s) =>
+    s.firmware === "03.21.00" &&
+    s.webOS === "6.5.3" &&
+    s.picture ===
+      "Panel light 90 · Brightness 50 · Contrast 100 · Energy saving off",
+);
+assert.deepEqual(a.state.pictureRows, [
+  { label: "Panel light", value: "90" },
+  { label: "Brightness", value: "50" },
+  { label: "Contrast", value: "100" },
+  { label: "Energy saving", value: "off" },
+]);
+a.send('["soundOutput","external_arc"]');
+await wait((s) => s.output === "external_arc" && !s.limit);
+a.send('["soundOutput","tv_speaker"]');
+await wait((s) => s.limit === 100);
 a.send('["volume",101]');
 a.send('["volume",37]');
 await wait((s) => s.volume === 37);

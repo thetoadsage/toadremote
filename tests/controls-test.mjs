@@ -26,7 +26,22 @@ try {
   await tap("Settings");
   await tap("TV settings");
   await button("All settings").waitFor();
-  await button("Quick settings").waitFor();
+  await tap("TV information");
+  await page.getByText("03.21.00").waitFor();
+  await tap("Back");
+  const picture = page.getByRole("region", { name: "Picture settings" });
+  await tap("Quick settings");
+  await picture.getByText("Off", { exact: true }).waitFor();
+  assert.deepEqual(await picture.locator("dd").allTextContents(), [
+    "90",
+    "50",
+    "100",
+    "Off",
+  ]);
+  await tap("HDMI ARC");
+  await page.getByText("Sound output · HDMI ARC").waitFor();
+  await tap("TV speakers");
+  await tap("Back");
   page.once("dialog", (d) => d.dismiss());
   await tap("Open service menu");
   await tap("Back");

@@ -169,6 +169,10 @@ function session(device: Device) {
     sleepAt: 0,
     sleepMinutes: 0,
     model: "",
+    firmware: "",
+    webOS: "",
+    picture: "",
+    pictureRows: [] as { label: string; value: string }[],
     app: "",
     apps: [] as Item[],
     inputs: [] as Item[],
@@ -532,6 +536,10 @@ function session(device: Device) {
         return;
       }
       const p = m.payload || {};
+      if (m.type === "hello" && typeof p.deviceOSReleaseVersion === "string") {
+        state.webOS = p.deviceOSReleaseVersion;
+        return publish();
+      }
       if (m.type === "registered") {
         if (
           refresh &&
@@ -540,6 +548,8 @@ function session(device: Device) {
           return s.terminate();
         clearTimeout(timer);
         registered = true;
+        state.webOS = "";
+        s.send(JSON.stringify({ type: "hello", id: "hello" }));
         wakeUntil = 0;
         clearTimeout(registrationDeadline);
         if (p["client-key"]) {
@@ -626,6 +636,7 @@ function session(device: Device) {
     relay.end(mac);
     if (key) connect();
   }
+  let detailsVersion = 0;
   function command(c: WS, cmd: string, x: any, y: any) {
     if (cmd === "pair" && state.status === "Pair TV") return connect();
     if (
@@ -666,6 +677,77 @@ function session(device: Device) {
       x <= state.limit
     )
       return run("audio/setVolume", { volume: x });
+    if (
+      cmd === "soundOutput" &&
+      ["tv_speaker", "external_arc", "external_optical"].includes(x)
+    )
+      return run("com.webos.service.apiadapter/audio/changeSoundOutput", {
+        output: x,
+      });
+    if (cmd === "details") {
+      const version = ++detailsVersion;
+      state.pictureRows = [];
+      state.firmware = state.picture = "Reading…";
+      publish();
+      const unavailable = "Unavailable";
+      request(
+        "com.webos.service.update/getCurrentSWInformation",
+        {},
+        (p) => {
+          if (version !== detailsVersion) return;
+          state.firmware =
+            (typeof p.product_version === "string" && p.product_version) ||
+            unavailable;
+        },
+        false,
+        () => {
+          if (version !== detailsVersion) return;
+          state.firmware = unavailable;
+          publish();
+        },
+      );
+      // A single unsupported key can reject every other value in the batch.
+      const fields = Object.entries({
+        pictureMode: "Mode",
+        backlight: "Panel light",
+        brightness: "Brightness",
+        contrast: "Contrast",
+        energySaving: "Energy saving",
+      });
+      const values = new Map<string, string>();
+      let remaining = fields.length;
+      for (const [key] of fields) {
+        const finish = (value?: unknown) => {
+          if (version !== detailsVersion) return;
+          if (
+            (typeof value === "string" && value.trim()) ||
+            typeof value === "number"
+          )
+            values.set(key, String(value));
+          remaining--;
+          state.pictureRows = fields.flatMap(([k, label]) => {
+            const value = values.get(k);
+            return value === undefined ? [] : [{ label, value }];
+          });
+          // Keep already-open remotes working across a server update.
+          state.picture =
+            state.pictureRows
+              .map(({ label, value }) => label + " " + value)
+              .join(" · ") || (remaining ? "Reading…" : unavailable);
+        };
+        request(
+          "settings/getSystemSettings",
+          { category: "picture", keys: [key] },
+          (p) => finish(p.settings?.[key]),
+          false,
+          () => {
+            finish();
+            publish();
+          },
+        );
+      }
+      return;
+    }
     if (cmd === "screenOff" || cmd === "screenOn") {
       const off = cmd === "screenOff";
       return request(

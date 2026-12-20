@@ -15,6 +15,7 @@ for (const port of [39001, 39002]) {
   server?.listen(port, "127.0.0.1");
   let refreshes = 0;
   let readyAt = 0;
+  let soundOutput = port === 39001 ? "tv_speaker" : "external_arc";
   let power = "Active";
   let volume = port === 39001 ? 24 : 46,
     mute = false,
@@ -37,7 +38,7 @@ for (const port of [39001, 39002]) {
             muted: mute,
             maxVolume: 100,
             adjustVolume: true,
-            soundOutput: port === 39001 ? "tv_speaker" : "external_arc",
+            soundOutput,
           },
         });
       if (ids.getForegroundAppInfo) send(ids.getForegroundAppInfo, { appId });
@@ -66,6 +67,8 @@ for (const port of [39001, 39002]) {
           "registered",
         );
       }
+      if (type === "hello")
+        return send(id, { deviceOSReleaseVersion: "6.5.3" }, "hello");
       const op = uri.split("/").pop();
       ids[op] = id;
       if (op === "getPointerInputSocket")
@@ -101,6 +104,21 @@ for (const port of [39001, 39002]) {
             },
           ],
         });
+      if (op === "getCurrentSWInformation")
+        return send(id, { product_version: "03.21.00" });
+      if (op === "getSystemSettings") {
+        if (payload.keys.includes("pictureMode"))
+          return send(id, { returnValue: false });
+        return send(id, {
+          settings: {
+            brightness: "50",
+            backlight: 90,
+            contrast: "100",
+            energySaving: "off",
+          },
+        });
+      }
+      if (op === "changeSoundOutput") soundOutput = payload.output;
       if (op === "getSystemInfo") return send(id, { modelName: "Mock OLED" });
       if (op === "turnOffScreen") power = "Screen Off";
       if (op === "turnOnScreen") power = "Active";
