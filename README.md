@@ -9,7 +9,14 @@ Control multiple LG webOS TVs from one self-hosted remote. Use the D-pad, swipe 
 </p>
 
 <details>
-<summary>More screenshots · Keypad and unfolded iPhone Duo</summary>
+<summary>More screenshots · TV controls, keypad and unfolded iPhone Duo</summary>
+
+<p align="center">
+  <img src="docs/screenshots/televisions.webp" width="48%" alt="TV picker showing a connected TV and an offline TV">
+  <img src="docs/screenshots/inputs.webp" width="48%" alt="HDMI inputs with connection status">
+  <img src="docs/screenshots/volume.webp" width="48%" alt="TV speaker volume slider and mute button">
+  <img src="docs/screenshots/settings.webp" width="48%" alt="Shortcuts to full settings, quick settings and the service menu">
+</p>
 
 <p align="center">
   <img src="docs/screenshots/keypad.webp" width="42%" alt="Number pad and color buttons">
