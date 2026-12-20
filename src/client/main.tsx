@@ -246,8 +246,8 @@ function App() {
           open("");
           return;
         }
-        if (m?.error) {
-          warn(m.error);
+        if (m?.error || m?.notice) {
+          warn(m.error || m.notice);
           setTimeout(() => warn(""), 2600);
         } else if (m?.devices) {
           if (initial) {
@@ -637,6 +637,10 @@ function App() {
               devices={s.devices || []}
               id={s.id}
               found={found}
+              refresh={() => {
+                manage("tv", s.id, ["refreshPairing"]);
+                open("");
+              }}
               manage={manage}
             />
           )}

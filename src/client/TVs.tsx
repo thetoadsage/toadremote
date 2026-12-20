@@ -6,15 +6,17 @@ export function TVs({
   devices,
   id,
   found,
+  refresh,
   manage,
 }: {
   devices: TV[];
   id: string;
   found: Address[];
+  refresh: () => void;
   manage: (...args: unknown[]) => void;
 }) {
   const [form, set] = useState<Partial<TV> | null>(null);
-  const [confirm, ask] = useState(false);
+  const [confirm, ask] = useState<"remove" | "refresh" | null>(null);
   useEffect(() => {
     manage("discover");
     const timer = setInterval(() => manage("discover"), 5000);
@@ -30,7 +32,19 @@ export function TVs({
           if (!confirm) manage(form.id ? "edit" : "add", form);
         }}
       >
-        {confirm ? (
+        {confirm === "refresh" ? (
+          <>
+            <strong>Refresh pairing for {form.name}?</strong>
+            <p>
+              Approve the request on your TV to renew all remote permissions.
+              Controls will pause for everyone using this TV. Your saved
+              settings will stay in place.
+            </p>
+            <button type="button" className="save" onClick={refresh}>
+              Refresh pairing
+            </button>
+          </>
+        ) : confirm ? (
           <>
             <strong>Remove {form.name}?</strong>
             <p>This forgets the pairing for everyone using ToadRemote.</p>
@@ -77,8 +91,18 @@ export function TVs({
             <button className="save">
               {form.id ? "Save changes" : "Add TV"}
             </button>
+            {form.id === id &&
+              devices.some((d) => d.id === id && d.status === "Connected") && (
+                <button type="button" onClick={() => ask("refresh")}>
+                  Refresh pairing
+                </button>
+              )}
             {form.id && (
-              <button type="button" className="power" onClick={() => ask(true)}>
+              <button
+                type="button"
+                className="power"
+                onClick={() => ask("remove")}
+              >
                 <Trash2 size={18} />
                 Remove TV
               </button>
@@ -88,7 +112,7 @@ export function TVs({
         <button
           type="button"
           onClick={() => {
-            if (confirm) ask(false);
+            if (confirm) ask(null);
             else set(null);
           }}
         >

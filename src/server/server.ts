@@ -376,11 +376,15 @@ function session(device: Device) {
   let wakeUntil = 0;
   const waking = () => Date.now() < wakeUntil;
 
-  function connect(legacy = false) {
+  let refreshRequested: WS | undefined;
+  function connect(legacy = false, refresh?: WS) {
     clearTimeout(reconnectTimer);
     if (tv || disposed) return;
     const pairing =
-      !key || state.status === "Pair TV" || state.status === "Pairing";
+      !!refresh ||
+      !key ||
+      state.status === "Pair TV" ||
+      state.status === "Pairing";
     const secure =
       !!pin ||
       (mock ? !!env.MOCK_TLS_DIR && device.ip !== primary : !legacy && !key);
@@ -439,14 +443,15 @@ function session(device: Device) {
           type: "register",
           payload: {
             pairingType: "PROMPT",
-            "client-key": key || undefined,
+            forcePairing: !!refresh,
+            "client-key": refresh ? undefined : key || undefined,
             manifest: {
               manifestVersion: 1,
               appVersion: "1.0",
               permissions:
-                "LAUNCH CLOSE CONTROL_AUDIO CONTROL_INPUT_MEDIA_PLAYBACK CONTROL_INPUT_TV CONTROL_POWER READ_APP_STATUS READ_INPUT_DEVICE_LIST READ_RUNNING_APPS READ_POWER_STATE CONTROL_INPUT_TEXT CONTROL_MOUSE_AND_KEYBOARD READ_INSTALLED_APPS READ_CURRENT_CHANNEL"
-                  .split(" ")
-                  .concat(key ? [] : ["CONTROL_TV_SCREEN"]),
+                "LAUNCH LAUNCH_WEBAPP APP_TO_APP CLOSE TEST_OPEN TEST_PROTECTED CONTROL_AUDIO CONTROL_DISPLAY CONTROL_INPUT_JOYSTICK CONTROL_INPUT_MEDIA_RECORDING CONTROL_INPUT_MEDIA_PLAYBACK CONTROL_INPUT_TV CONTROL_POWER CONTROL_TV_SCREEN READ_APP_STATUS READ_CURRENT_CHANNEL READ_INPUT_DEVICE_LIST READ_NETWORK_STATE READ_RUNNING_APPS READ_TV_CHANNEL_LIST WRITE_NOTIFICATION_TOAST READ_POWER_STATE READ_COUNTRY_INFO CONTROL_INPUT_TEXT CONTROL_MOUSE_AND_KEYBOARD READ_INSTALLED_APPS READ_SETTINGS".split(
+                  " ",
+                ),
             },
           },
         }),
@@ -499,6 +504,18 @@ function session(device: Device) {
                 ? "Standby likely"
                 : "Off or offline",
       });
+      if (refreshRequested || (refresh && !registered)) {
+        const requester = refreshRequested;
+        refreshRequested = undefined;
+        if (!requester && refresh?.readyState === WS.OPEN)
+          refresh.send(
+            JSON.stringify({
+              error: "Refresh failed. Retrying saved pairing.",
+            }),
+          );
+        state.status = "Connecting";
+        return connect(false, requester);
+      }
       publish();
       if (state.status !== "Pair TV")
         reconnectTimer = setTimeout(
@@ -516,6 +533,11 @@ function session(device: Device) {
       }
       const p = m.payload || {};
       if (m.type === "registered") {
+        if (
+          refresh &&
+          (typeof p["client-key"] !== "string" || !p["client-key"])
+        )
+          return s.terminate();
         clearTimeout(timer);
         registered = true;
         wakeUntil = 0;
@@ -531,6 +553,10 @@ function session(device: Device) {
           fs.renameSync(file + ".tmp", file);
         }
         setup();
+        if (refresh?.readyState === WS.OPEN)
+          refresh.send(
+            JSON.stringify({ notice: "Pairing refreshed for " + device.name }),
+          );
       } else if (m.id === "register_0") {
         if (m.type === "error") {
           prompt = true;
@@ -609,6 +635,12 @@ function session(device: Device) {
       return wake();
     if (cmd === "sleep" && x === 0) return schedule(0);
     if (state.status !== "Connected") return;
+    if (cmd === "refreshPairing" && key && tv && !refreshRequested) {
+      refreshRequested = c;
+      state.status = "Pairing";
+      publish();
+      return tv.terminate();
+    }
     if (
       cmd === "extendSleep" &&
       state.sleepAt > Date.now() &&

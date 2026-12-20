@@ -15,7 +15,7 @@ Tap the frog with the lightning bolt or choose **Settings → ToadRemote setting
 
 Tap the volume readout for audio controls. TV speakers with an adjustable, known volume range offer a slider and **Set volume**. HDMI ARC and other outputs keep relative volume buttons because the receiver level may be unknown.
 
-Under **Power**, choose **Turn off screen only** to keep listening, then **Screen on** to restore the picture. Some firmware or pairings may decline screen control. A navigation key on the physical remote can also restore the picture. New pairings request screen control. Existing keys are preserved.
+Under **Power**, choose **Turn off screen only** to keep listening, then **Screen on** to restore the picture. Some firmware or pairings may decline screen control. A navigation key on the physical remote can also restore the picture. Every connection requests the full standard remote permission list, including screen control. To renew an older pairing, select the connected TV, tap its name again, then choose the pencil → **Refresh pairing**. Confirm and approve on the TV. If declined or timed out, ToadRemote retries the saved key. The TV decides which permissions to grant.
 
 **Power → Sleep timer** turns off the selected TV after 1–180 minutes. The timer is shared by all clients for that TV. Close the browser freely. The server saves the deadline across restarts, clears it on manual power-off through ToadRemote or after a minute of lost connectivity, and skips missed deadlines. To change it, reopen the timer, add 15 minutes, select a replacement or cancel it.
 

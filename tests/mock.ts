@@ -13,6 +13,7 @@ for (const port of [39001, 39002]) {
     server ? { server } : { host: "127.0.0.1", port },
   );
   server?.listen(port, "127.0.0.1");
+  let refreshes = 0;
   let readyAt = 0;
   let power = "Active";
   let volume = port === 39001 ? 24 : 46,
@@ -43,8 +44,28 @@ for (const port of [39001, 39002]) {
     };
     s.on("message", (raw) => {
       const { type, id, uri, payload } = JSON.parse(String(raw));
-      if (type === "register")
-        return send(id, { "client-key": "mock" }, "registered");
+      if (type === "register") {
+        const permissions = payload.manifest.permissions;
+        if (
+          !["CONTROL_TV_SCREEN", "CONTROL_DISPLAY", "READ_SETTINGS"].every(
+            (p) => permissions.includes(p),
+          )
+        )
+          return s.close();
+        if (payload.forcePairing) {
+          if (payload["client-key"]) return s.close();
+          send(id, { pairingType: "PROMPT" });
+          if (++refreshes === 1) return send(id, {}, "error");
+          return send(id, { "client-key": "renewed" }, "registered");
+        }
+        if (refreshes === 1 && payload["client-key"] !== "mock")
+          return s.close();
+        return send(
+          id,
+          { "client-key": payload["client-key"] || "mock" },
+          "registered",
+        );
+      }
       const op = uri.split("/").pop();
       ids[op] = id;
       if (op === "getPointerInputSocket")

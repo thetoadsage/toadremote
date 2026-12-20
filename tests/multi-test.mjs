@@ -6,6 +6,7 @@ function client() {
   c.on("message", (raw) => {
     const m = JSON.parse(raw);
     if (m?.devices) c.state = m;
+    if (m?.notice) c.notice = m.notice;
     if (m?.error) c.error = m.error;
     if (m?.found) c.found = m.found;
   });
@@ -40,6 +41,15 @@ a.sendCmd("tv", id, ["volume", 90]);
 a.sendCmd("tv", id, ["sleep", 15]);
 await wait(() => a.state.sleepAt > 0);
 assert.equal(b.state.sleepAt, 0);
+const deadline = a.state.sleepAt;
+a.error = "";
+a.sendCmd("tv", id, ["refreshPairing"]);
+await wait(() => a.error.includes("Retrying saved pairing") && a.state.pointer);
+a.sendCmd("tv", id, ["refreshPairing"]);
+await wait(() => a.notice?.includes("Bedroom") && a.state.pointer);
+assert.equal(a.state.sleepAt, deadline);
+assert.equal(a.state.id, id);
+assert(b.state.pointer);
 a.sendCmd("tv", "default", ["up"]);
 a.sendCmd("tv", id, ["down"]);
 await wait(() => a.state.volume === 45);
