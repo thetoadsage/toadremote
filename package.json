@@ -4,9 +4,9 @@
   "license": "MIT",
   "description": "Self-hosted LG webOS remote with motion pointing, touchpad and keyboard",
   "scripts": {
-    "test": "node test.mjs",
+    "test": "node tests/test.mjs",
     "build": "tsc && vite build --base=./",
-    "start": "node server.ts"
+    "start": "node src/server/server.ts"
   },
   "keywords": [],
   "author": "",

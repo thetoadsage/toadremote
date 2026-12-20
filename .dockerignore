@@ -1,9 +1,6 @@
 *
 !package*.json
-!*.ts
-!*.tsx
-!*.css
+!src/
 !tsconfig.json
 !index.html
 !public
-!discovery.mjs

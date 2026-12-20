@@ -14,7 +14,7 @@ const packets = [];
 listener.on("message", (p) => packets.push(p));
 listener.bind(9);
 await once(listener, "listening");
-const child = spawn(process.execPath, ["discovery.mjs"], {
+const child = spawn(process.execPath, ["src/server/discovery.mjs"], {
   env: { DISCOVERY_DIR: dir, BROADCAST: "127.0.0.1" },
   stdio: "inherit",
 });

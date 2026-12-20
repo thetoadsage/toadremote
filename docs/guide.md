@@ -35,7 +35,28 @@ If stuck reconnecting, reload to renew Authelia and verify the exact origin, Web
 
 ## Development
 
-Run npm ci and npm run build. In separate terminals run node mock.ts and MOCK=1 PORT=8081 node server.ts. Open http://127.0.0.1:8081. With both running, use `npm test` for basic controls and `node multi-test.mjs` for two-TV pairing and command isolation. Run `node sheets-test.mjs` to check menu overflow, sticky headers and button sizes. Run `node controls-test.mjs` and `COMPACT=1 node controls-test.mjs` for search, shortcuts, timers and audio controls. Run `node picker-test.mjs` with WebKit to check switching and selection after reload. Mock mode binds loopback only and uses .data for a disposable key. The tests exercise origin rejection, two-client state, input switching and recovery. For layout.mjs install the matching current Playwright WebKit build via npx playwright-core install webkit and run node layout.mjs. For Chromium set CHROME only to a verified patched executable. The test keeps the Chromium sandbox enabled.
+Use Node.js 24 and run commands from the repository root. The React remote lives in `src/client/`, the server and wake relay in `src/server/`, and the mock TVs and checks in `tests/`.
+
+```sh
+npm ci
+npm run build
+node tests/mock.ts
+```
+
+In a second terminal, run `MOCK=1 PORT=8081 npm start`. Open [the local remote](http://127.0.0.1:8081). Mock mode binds to loopback and stores disposable pairing data in `.data`.
+
+| Check | Command |
+| --- | --- |
+| Controls, origin checks and reconnection | `npm test` |
+| Discovery, pairing and TV isolation | `node tests/multi-test.mjs` |
+| Wake relay on loopback | `node tests/wake-test.mjs` |
+| Responsive layout | `node tests/layout.mjs` |
+| Menu widths, sticky headers and touch targets | `node tests/sheets-test.mjs` |
+| Search, shortcuts, timers and audio | `node tests/controls-test.mjs` and `COMPACT=1 node tests/controls-test.mjs` |
+| TV selection and reload | `node tests/picker-test.mjs` |
+| Motion gestures | `node tests/motion-test.mjs` |
+
+For browser checks install the matching WebKit build with `npx playwright-core install webkit`. For the optional Chromium layout check, set `CHROME` only to a verified patched executable. Keep the Chromium sandbox enabled.
 
 ## Protocol references
 
@@ -43,13 +64,13 @@ Run npm ci and npm run build. In separate terminals run node mock.ts and MOCK=1 
 
 ## iPhone Duo
 
-The layout uses available viewport space and safe-area insets. Landscape puts the D-pad or touchpad on the right and the remaining controls on the left. Resizing cancels held keys and active gestures while preserving mode and sheet state. See [Apple's Duo guidance](https://developer.apple.com/iphone-duo/prepare/) and [WebKit's Safari 27.1 viewport table](https://webkit.org/blog/18486/). Run layout.mjs against the mock to check both toolbar heights for all five Duo configurations. These are viewport simulations. Physical safe areas and folding transitions need device testing.
+The layout uses available viewport space and safe-area insets. Landscape puts the D-pad or touchpad on the right and the remaining controls on the left. Resizing cancels held keys and active gestures while preserving mode and sheet state. See [Apple's Duo guidance](https://developer.apple.com/iphone-duo/prepare/) and [WebKit's Safari 27.1 viewport table](https://webkit.org/blog/18486/). Run `node tests/layout.mjs` against the mock to check both toolbar heights for all five Duo configurations. These are viewport simulations. Physical safe areas and folding transitions need device testing.
 
 ## Motion pointer
 
 Tap Motion and allow motion access when prompted. Hold the phone screen up with its top edge toward the TV. Turn your wrist left/right and tip the top edge up/down. Tap the motion surface to click. Rest a finger on it to pause while repositioning, or swipe vertically to scroll. Adjust Motion sensitivity and Motion smoothing in Settings. Higher smoothing reduces jitter and increases lag.
 
-The phone processes rotation and gravity locally. Only pointer commands travel to the backend. A small dead zone suppresses low-rate drift. Tracking pauses when hidden or in a sheet. Reloading starts in your last D-pad or Touchpad mode. If motion access is blocked, check site permissions or use Touchpad. Run node motion-test.mjs with the same mock and WebKit setup as layout.mjs for synthetic gesture coverage.
+The phone processes rotation and gravity locally. Only pointer commands travel to the backend. A small dead zone suppresses low-rate drift. Tracking pauses when hidden or in a sheet. Reloading starts in your last D-pad or Touchpad mode. If motion access is blocked, check site permissions or use Touchpad. Run `node tests/motion-test.mjs` with the same mock and WebKit setup as the layout check for synthetic gesture coverage.
 
 ## Multiple TVs
 

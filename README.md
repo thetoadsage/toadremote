@@ -39,25 +39,11 @@ cp .env.example .env
 2. Check the Traefik labels in [compose.yaml](compose.yaml), then run `docker compose up -d --build`.
 3. Turn on the TV, open your HTTPS URL, sign in, and tap **Pair TV**. Approve the prompt on the TV. If you’ve lost the remote, try a USB mouse.
 
-## Multiple TVs
+Tap the **TV name** to switch TVs or add another on the same IPv4 `/24` subnet. Each browser remembers its selection. On iPhone, use Safari’s **Share → Add to Home Screen** for quick access.
 
-Tap the **TV name** to switch TVs. Each browser remembers its selection, so two people can control different TVs at the same time.
+Tested on LG OLED C1 and C5 TVs with an iPhone Duo.
 
-To add a TV, turn it on and choose it under **Nearby** or enter its IP manually. Give it a name, save, then tap **Pair TV** and approve the prompt on that TV.
-
-Keep TVs on the same IPv4 `/24` subnet. See the [multi-TV guide](docs/guide.md#multiple-tvs) for discovery, Wake-on-LAN, and upgrades.
-
-## Controls
-
-- **D-pad** — Hold an arrow, volume, or channel button to repeat.
-- **Touchpad** — Swipe to move, tap to click, and scroll with two fingers.
-- **Motion** — Allow motion access and turn your wrist to aim. Tap to click, hold to pause tracking, or swipe to scroll.
-
-Tap the logo to pin apps and inputs for each TV. Tap the volume readout for audio controls. Open Power for screen-only shutoff and a sleep timer. See the [controls guide](docs/guide.md#operation) for compatibility and timer behavior.
-
-On iPhone, open Safari and choose **Share → Add to Home Screen**.
-
-Tested switching between LG OLED C1 and C5 TVs on an iPhone Duo. See the [guide](docs/guide.md) for Wake-on-LAN, troubleshooting, keyboard shortcuts, and development.
+[Controls](docs/guide.md#operation) · [Multiple TVs](docs/guide.md#multiple-tvs) · [Wake-on-LAN and troubleshooting](docs/guide.md) · [Development](docs/guide.md#development)
 
 ---
 
