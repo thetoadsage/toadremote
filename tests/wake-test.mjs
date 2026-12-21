@@ -12,6 +12,11 @@ const path = dir + "/wake.sock";
 const listener = createSocket("udp4");
 const packets = [];
 listener.on("message", (p) => packets.push(p));
+const seven = createSocket("udp4");
+const direct = [];
+seven.on("message", (p) => direct.push(p));
+seven.bind(7);
+await once(seven, "listening");
 listener.bind(9);
 await once(listener, "listening");
 const child = spawn(process.execPath, ["src/server/discovery.mjs"], {
@@ -20,7 +25,7 @@ const child = spawn(process.execPath, ["src/server/discovery.mjs"], {
 });
 async function request(bytes) {
   const c = createConnection(path);
-  c.setTimeout(3000, () => c.destroy(new Error("relay timeout")));
+  c.setTimeout(9000, () => c.destroy(new Error("relay timeout")));
   c.end(bytes);
   let reply = "";
   for await (const part of c) reply += part;
@@ -34,7 +39,18 @@ try {
   assert.equal(await request(mac), "broadcast 3/3");
   await delay(100);
   assert.equal(packets.length, 3);
-  for (const packet of packets)
+  assert.equal(
+    await request(Buffer.concat([mac, Buffer.from([10, 0, 0, 1])])),
+    "broadcast 3/3",
+  );
+  assert.equal(
+    await request(Buffer.concat([mac, Buffer.from([127, 0, 0, 1])])),
+    "broadcast 3/3 unicast 12/12",
+  );
+  await delay(100);
+  assert.equal(packets.length, 15);
+  assert.equal(direct.length, 6);
+  for (const packet of [...packets, ...direct])
     assert.deepEqual(
       packet,
       Buffer.concat([Buffer.alloc(6, 255), ...Array(16).fill(mac)]),
@@ -42,5 +58,6 @@ try {
 } finally {
   child.kill();
   listener.close();
+  seven.close();
   rmSync(dir, { recursive: true, force: true });
 }

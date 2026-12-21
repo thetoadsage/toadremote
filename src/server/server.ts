@@ -626,14 +626,14 @@ function session(device: Device) {
     sock.send(packet, 9, host, () => sock.close());
     // A bridge-network broadcast may never reach the physical LAN.
     const relay = createConnection("/discovery/results/wake.sock");
-    relay.setTimeout(3000, () => relay.destroy(new Error("timeout")));
+    relay.setTimeout(9000, () => relay.destroy(new Error("timeout")));
     relay.on("error", (err) =>
       console.warn("Wake relay unavailable", err.message),
     );
     relay.on("data", (result) =>
       console.info("Wake", device.id, result.toString()),
     );
-    relay.end(mac);
+    relay.end(Buffer.concat([mac, Buffer.from(host.split(".").map(Number))]));
     if (key) connect();
   }
   let detailsVersion = 0;

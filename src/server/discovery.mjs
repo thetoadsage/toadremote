@@ -2,9 +2,9 @@
 import udp from "node:dgram";
 import fs from "node:fs";
 import { createServer, isIPv4 } from "node:net";
+import { setTimeout as delay } from "node:timers/promises";
 const target = "urn:lge-com:service:webos-second-screen:1";
 const dir = process.env.DISCOVERY_DIR || "/discovery/results";
-// Only a six-byte MAC crosses the shared socket. The destination stays fixed.
 const broadcast = process.env.BROADCAST;
 if (broadcast) {
   if (!isIPv4(broadcast)) throw Error("Invalid BROADCAST");
@@ -13,39 +13,72 @@ if (broadcast) {
   const relay = createServer({ allowHalfOpen: true }, (client) => {
     client.on("error", () => client.destroy());
     client.setTimeout(2500, () => client.destroy());
-    let mac = Buffer.alloc(0);
+    let bytes = Buffer.alloc(0);
     client.on("data", (part) => {
-      if (mac.length + part.length > 6) return client.destroy();
-      mac = Buffer.concat([mac, part]);
+      if (bytes.length + part.length > 10) return client.destroy();
+      bytes = Buffer.concat([bytes, part]);
     });
-    client.on("end", () => {
-      if (mac.length !== 6 || mac[0] & 1 || mac.equals(Buffer.alloc(6)))
+    client.on("end", async () => {
+      client.setTimeout(0);
+      const mac = bytes.subarray(0, 6);
+      if (
+        ![6, 10].includes(bytes.length) ||
+        mac[0] & 1 ||
+        mac.equals(Buffer.alloc(6))
+      )
         return client.end("invalid MAC");
+      // Legacy clients send only a MAC. Limit direct delivery to the LAN /24.
+      const ip = bytes.subarray(6).join(".");
+      const direct =
+        ip &&
+        ip.startsWith(broadcast.slice(0, broadcast.lastIndexOf(".") + 1)) &&
+        bytes[9] > 0 &&
+        bytes[9] < 255;
       const packet = Buffer.concat([
         Buffer.alloc(6, 255),
         ...Array(16).fill(mac),
       ]);
       const socket = udp.createSocket("udp4");
-      let sent = 0;
-      let timer;
-      function finish() {
-        clearTimeout(timer);
+      const ready = await new Promise((resolve) => {
+        socket.once("error", () => resolve(false));
+        socket.bind(() => resolve(true));
+      });
+      if (!ready) {
         socket.close();
-        const result = `broadcast ${sent}/3`;
+        return client.end("wake bind failed");
+      }
+      async function burst(address, ports, rounds, interval) {
+        let sent = 0;
+        for (let i = 0; i < rounds; i++) {
+          if (i) await delay(interval);
+          await Promise.all(
+            ports.map(
+              (port) =>
+                new Promise((resolve) => {
+                  socket.send(packet, port, address, (err) => {
+                    if (!err) sent++;
+                    resolve();
+                  });
+                }),
+            ),
+          );
+        }
+        return sent + "/" + rounds * ports.length;
+      }
+      try {
+        socket.setBroadcast(true);
+        const [lan, tv] = await Promise.all([
+          burst(broadcast, [9], 3, 300),
+          direct ? burst(ip, [9, 7], 6, 1000) : null,
+        ]);
+        const result = "broadcast " + lan + (tv ? " unicast " + tv : "");
         console.info("Wake", result);
         client.end(result);
+      } catch {
+        client.end("wake failed");
+      } finally {
+        socket.close();
       }
-      function send() {
-        socket.send(packet, 9, broadcast, (err) => {
-          if (err || ++sent === 3) return finish();
-          timer = setTimeout(send, 300);
-        });
-      }
-      socket.once("error", finish);
-      socket.bind(() => {
-        socket.setBroadcast(true);
-        send();
-      });
     });
   });
   relay.maxConnections = 16;
