@@ -35,7 +35,7 @@ If stuck reconnecting, reload to renew Authelia and verify the exact origin, Web
 
 ## Development
 
-Use Node.js 24 and run commands from the repository root. The React remote lives in `src/client/`, the server and wake relay in `src/server/`, and the mock TVs and checks in `tests/`.
+Use Node.js 24 and run commands from the repository root. The React remote lives in `src/client/`, the server in `src/server/`, and the mock TVs and checks in `tests/`. The discovery and wake relay in `src/discovery/` uses Go 1.23 or newer. Compose builds it automatically. Local relay tests require Go.
 
 ```sh
 npm ci
@@ -49,6 +49,7 @@ In a second terminal, run `MOCK=1 PORT=8081 npm start`. Open [the local remote](
 | --- | --- |
 | Controls, origin checks and reconnection | `npm test` |
 | Discovery, pairing and TV isolation | `node tests/multi-test.mjs` |
+| SSDP, ARP and wake address checks | `(cd src/discovery && go test ./...)` |
 | Wake relay on loopback | `node tests/wake-test.mjs` |
 | Responsive layout | `node tests/layout.mjs` |
 | Menu widths, sticky headers and touch targets | `node tests/sheets-test.mjs` |

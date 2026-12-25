@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { createConnection } from "node:net";
 import { createSocket } from "node:dgram";
 import { mkdtempSync, rmSync, existsSync } from "node:fs";
@@ -19,7 +19,9 @@ seven.bind(7);
 await once(seven, "listening");
 listener.bind(9);
 await once(listener, "listening");
-const child = spawn(process.execPath, ["src/server/discovery.mjs"], {
+const binary = dir + "/discovery";
+execFileSync("go", ["build", "-o", binary, "."], { cwd: "src/discovery" });
+const child = spawn(binary, [], {
   env: { DISCOVERY_DIR: dir, BROADCAST: "127.0.0.1" },
   stdio: "inherit",
 });

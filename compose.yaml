@@ -28,8 +28,7 @@ services:
       traefik.http.services.toadremote.loadbalancer.server.port: '8080'
       com.centurylinklabs.watchtower.enable: 'false'
   discovery:
-    build: .
-    command: ["node", "discovery.mjs"]
+    build: ./src/discovery
     network_mode: host
     environment:
       BROADCAST: ${BROADCAST:?Set BROADCAST in .env}
@@ -37,7 +36,7 @@ services:
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
-    mem_limit: 64m
+    mem_limit: 24m
     volumes: [discovery:/discovery]
 networks:
   aio:
