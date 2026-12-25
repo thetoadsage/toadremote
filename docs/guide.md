@@ -23,7 +23,7 @@ Only awake SSAP devices can report state. Standby is inferred for two minutes fo
 
 ## Deployment
 
-Serve the app at the root of a dedicated HTTPS hostname. The image builds with Node 24. To deploy and check service health, run the following commands.
+Serve the app at the root of a dedicated HTTPS hostname. Docker builds the React client with Node 24 and the server and discovery service with Go. Neither runtime image needs Node. To deploy and check service health, run the following commands.
 
     docker compose up -d --build
     docker compose ps
@@ -35,7 +35,7 @@ If stuck reconnecting, reload to renew Authelia and verify the exact origin, Web
 
 ## Development
 
-Use Node.js 24 and run commands from the repository root. The React remote lives in `src/client/`, the server in `src/server/`, and the mock TVs and checks in `tests/`. The discovery and wake relay in `src/discovery/` uses Go 1.23 or newer. Compose builds it automatically. Local relay tests require Go.
+Use Node.js 24 and Go 1.23 or newer. Run commands from the repository root. The React remote lives in `src/client/`, the Go server in `src/server/`, the discovery and wake relay in `src/discovery/`, and the mock TVs and integration checks in `tests/`.
 
 ```sh
 npm ci
@@ -47,6 +47,7 @@ In a second terminal, run `MOCK=1 PORT=8081 npm start`. Open [the local remote](
 
 | Check | Command |
 | --- | --- |
+| Server unit tests | `go test ./src/server` |
 | Controls, origin checks and reconnection | `npm test` |
 | Discovery, pairing and TV isolation | `node tests/multi-test.mjs` |
 | SSDP, ARP and wake address checks | `(cd src/discovery && go test ./...)` |
@@ -61,7 +62,7 @@ For browser checks install the matching WebKit build with `npx playwright-core i
 
 ## Protocol references
 
-[Home Assistant](https://github.com/home-assistant/core/blob/dev/homeassistant/components/webostv/manifest.json) uses [aiowebostv](https://github.com/home-assistant-libs/aiowebostv), whose 2.0.3 endpoints and registration flow informed this implementation. [Connect SDK](https://github.com/ConnectSDK/Connect-SDK-Android-Core/blob/master/src/com/connectsdk/service/webos/WebOSTVMouseSocketConnection.java) documents the separate pointer message format. [Dev Manager](https://github.com/webosbrew/dev-manager-desktop) handles developer access separately. A Node ws client shares one registered SSAP session and pointer socket among authenticated browsers. The mock implements the same wire protocol. The frontend receives selected state and sends allowlisted commands only.
+[Home Assistant](https://github.com/home-assistant/core/blob/dev/homeassistant/components/webostv/manifest.json) uses [aiowebostv](https://github.com/home-assistant-libs/aiowebostv), whose 2.0.3 endpoints and registration flow informed this implementation. [Connect SDK](https://github.com/ConnectSDK/Connect-SDK-Android-Core/blob/master/src/com/connectsdk/service/webos/WebOSTVMouseSocketConnection.java) documents the separate pointer message format. [Dev Manager](https://github.com/webosbrew/dev-manager-desktop) handles developer access separately. The Go server shares one registered SSAP session and pointer socket among authenticated browsers. The mock implements the same wire protocol. The frontend receives selected state and sends allowlisted commands only.
 
 ## iPhone Duo
 

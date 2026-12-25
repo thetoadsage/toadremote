@@ -2,13 +2,22 @@ FROM node:24-alpine AS build
 WORKDIR /app
 COPY package*.json ./
 RUN npm ci
-COPY . .
-RUN npm run build && npm prune --omit=dev && mkdir /data && chown node /data
-FROM node:24-alpine
+COPY tsconfig.json index.html ./
+COPY public public
+COPY src/client src/client
+RUN npm run build
+
+FROM golang:1.27-alpine AS backend
 WORKDIR /app
-RUN mkdir -p /data /discovery/results && chown node:node /data /discovery/results
+COPY go.mod go.sum ./
+RUN go mod download
+COPY src/server src/server
+RUN CGO_ENABLED=0 go test ./src/server && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /remote ./src/server
+
+FROM alpine:3
+WORKDIR /app
+RUN mkdir -p /data /discovery/results && chown 1000:1000 /data /discovery/results
 COPY --from=build /app/dist dist
-COPY --from=build /app/node_modules node_modules
-COPY src/server/server.ts package.json ./
-USER node
-CMD ["node","server.ts"]
+COPY --from=backend /remote /remote
+USER 1000:1000
+CMD ["/remote"]

@@ -6,7 +6,7 @@
   "scripts": {
     "test": "node tests/test.mjs",
     "build": "tsc && vite build --base=./",
-    "start": "node src/server/server.ts"
+    "start": "go run ./src/server"
   },
   "keywords": [],
   "author": "",

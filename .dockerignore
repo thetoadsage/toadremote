@@ -4,3 +4,6 @@
 !tsconfig.json
 !index.html
 !public
+
+!go.mod
+!go.sum

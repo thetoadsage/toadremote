@@ -6,7 +6,7 @@ services:
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
-    mem_limit: 192m
+    mem_limit: 64m
     volumes: [pairing:/data, discovery:/discovery:ro]
     networks: [aio]
     environment:
